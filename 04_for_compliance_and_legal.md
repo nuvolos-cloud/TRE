@@ -409,7 +409,7 @@ The audit trail keeps every row. The lifecycle record keeps only the current sta
 
 ## SATRE self-assessment
 
-SATRE is a self-assessment specification for an operated research environment. A Nuvolos assessment covers one named deployment. It complements standards such as ISO/IEC 27001\.
+SATRE is a self-assessment specification for an operated research environment. A Nuvolos assessment covers one named deployment, or a named deployment class with per-deployment supplementary evidence; the shipped assessment is the Controlled (L1) baseline. It complements standards such as ISO/IEC 27001\.
 
 SATRE groups its requirements into four core pillars: Information Governance; Computing Technology and Information Security; Data Management; and Supporting Capabilities. An optional fifth pillar covers federated research environments.
 
@@ -425,6 +425,8 @@ SATRE groups its requirements into four core pillars: Information Governance; Co
 
 Mandatory requirements gate any SATRE-compliant claim. The table below states the Mandatory requirements that apply to Controlled (L1), in words. Auditors can match each row to the specification.
 
+**Deployed status.** The shipped assessment is a deployment-class baseline covering Controlled (L1); it is not an assessment of one named deployment. A deployment profile statement names the deployment and adds per-deployment evidence. The reference table's statuses and the committed assessment are reconciled: where the assessment records no resolving evidence, the row says “Not proven in the shipped assessment”. No row is scored 1 or 2 without dated, resolving evidence.
+
 ### Controlled (L1) against the Mandatory requirements
 
 | Requirement, in words                                                              | Importance | Status and note                                                                                                                                                                |
@@ -434,15 +436,15 @@ Mandatory requirements gate any SATRE-compliant claim. The table below states th
 | Shared services must not allow cross-project data access                           | Mandatory  | Per deployment. An instance boundary alone does not show it; each deployment demonstrates it                                                                                   |
 | Mitigate and record risk from licensed software that contacts an external service  | Mandatory  | Per deployment. The deployment confirms the connection is secure and records its assessment                                                                                    |
 | Block outbound internet by default                                                 | Mandatory  | Gap. Network restrictions vary by deployment, and an approved-destination list alone does not block other paths                                                                |
-| Maintain and review significant security logs                                      | Mandatory  | Met, two parts. The tamper-evident chain is one part. Storage controls, retained events and review complete the requirement.                                                   |
+| Maintain and review significant security logs                                      | Mandatory  | Not proven in the shipped assessment. The tamper-evident chain is one part; storage controls, retained events and review are not all evidenced for this deployment.               |
 | A policy on data deletion                                                          | Mandatory  | Per deployment, once retention rules are agreed and every data plane is covered                                                                                                |
-| Reasonably prevent unauthorised data in or out                                     | Mandatory  | Met to within reasonable expectation. Listed routes are refused and reviewed. Some interactive channels and analogue paths remain residual risks, these are always enumerated. |
+| Reasonably prevent unauthorised data in or out                                     | Mandatory  | Not proven in the shipped assessment. Listed routes are refused and reviewed, but the assessment records no resolving evidence for this deployment.                                |
 | Specify supported data categories                                                  | Mandatory  | Per deployment, stated against that deployment's security capabilities                                                                                                         |
-| Unique accounts, verified identity and least privilege                             | Mandatory  | Partly met. Accounts are unique. On TRE levels,invitation acceptance does verifies the named person. The organisation runs onboarding, verification and review.                |
+| Unique accounts, verified identity and least privilege                             | Mandatory  | Not proven in the shipped assessment. Invitation acceptance verifies the named person, but the assessment records no resolving evidence for this deployment.                        |
 | Multi-factor authentication for all users                                          | Mandatory  | Via the identity provider. It depends on the deployment's identity configuration                                                                                               |
-| Documented disclosure control and an assigned checker responsibility               | Mandatory  | Supported through the output airlock and named checkers                                                                                                                        |
+| Documented disclosure control and an assigned checker responsibility               | Mandatory  | Not proven in the shipped assessment. The output airlock and named checkers exist; the assessment records no resolving evidence for this deployment.                              |
 | A policy for outputs that cannot be checked by hand, including trained model files | Mandatory  | Trained model files are the hard case; the default is that they do not leave                                                                                                   |
-| Document all features of the implementation                                        | Mandatory  | Supported by this documentation, scoped to the deployment                                                                                                                      |
+| Document all features of the implementation                                        | Mandatory  | Not proven in the shipped assessment. This documentation is scoped to the deployment; the assessment records no resolving evidence.                                                |
 
 &nbsp;
 
@@ -526,6 +528,8 @@ For ethics, Nuvolos can hold a reference to an approval the organisation obtaine
 Nuvolos separates public explanation from gated evidence. The public area describes controls, scope and responsibilities in plain language. The gated evidence is an organisation-specific pack, released under the organisation's agreement.
 
 The pack contains the self-assessment, the key-custody map, decision records and audit-trail exports. Every document states its scope, version and date. Organisations can request the evidence their due-diligence process needs.
+
+**Deployed status.** The pack page is readable without a review. Markdown and PDF pack downloads are refused with `governance_not_reviewed` until the assessment has a named `security_lead` review and a non-future `reviewed_at` within 90 days. The refusal states whether the review is missing (`security_lead_review_missing`), has no date, is dated in the future, or is stale, so a compliance reader knows the gate and its reason rather than finding an unexplained download failure. A reviewed pack whose cited evidence is stale is refused for the same reason (`stale_cited_evidence`).
 
 ## What Nuvolos does not claim
 
