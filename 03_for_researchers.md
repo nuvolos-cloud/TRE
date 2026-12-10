@@ -2,17 +2,31 @@
 
 This document is for analysts and data scientists who do research in a Nuvolos Trusted Research Environment (TRE). It explains how your project works, how you bring data in, how you run analysis, and how results leave. Each TRE project runs at Controlled (L1), Locked (L2) or Enhanced (L3), and Open (L0) is ordinary Nuvolos, which is not a TRE.&nbsp;
 
+> **Release availability.** This release offers Open (L0) and Controlled (L1)
+> only. Locked (L2), Enhanced (L3), researcher batch mode, contained reviewer
+> sessions and L2/L3 dual control are **target-state and not offered**.
+> Paragraphs marked *Target model* describe them; do not rely on them until the
+> deployment's profile statement records the capability.
+
 ### Your project in 60 seconds
 
 Your project is one space. Its protection level applies to every instance, application and data path in it. An instance is a work area inside the space that holds files and applications. It is not a separate security boundary. Ordinary Nuvolos lets you download files, create download links, export applications and publish content. Controlled (L1), Locked (L2) and Enhanced (L3) projects do not offer those routes directly.
 
 Five things differ from ordinary Nuvolos:
 
-1. Data arrives through an import request. A custodian who is not the requester runs intake and approves each dataset version, under the data owner's agreement.  
+1. Data arrives through an import request. A custodian who is not the requester records the decision under the data owner's agreement; this release does not publish a dataset version.  
 2. You work with applications from an approved catalogue, at approved versions.  
 3. Results leave only through the output airlock, after human review.  
 4. In Locked and Enhanced, you submit batch jobs instead of opening interactive sessions. The work has no internet access.  
 5. AI use is restricted. Agents run only in Controlled, and each one has a named human sponsor.
+
+> **Status: [NOT IN THIS RELEASE] — import intake.** This deployment records an
+> import request as an evidence-only custody decision over an existing, live,
+> non-development platform snapshot. It does not quarantine or copy bytes, run
+> or gate checks, execute intake, publish a dataset version or expose a
+> read-only mount. External upload, URL fetch and object-store attach are
+> refused. Approval records the decision only and creates no data version.
+> These are target-design capabilities.
 
 In this document, a session means one running application, not a login to Nuvolos.
 
@@ -209,6 +223,8 @@ You must not:
 
 ## Working in Locked (L2) and Enhanced (L3)
 
+*Target model (not in this release).*
+
 In Locked (L2) and Enhanced (L3), you do not open an interactive session on the sensitive data. You submit analysis code that runs as a batch job against an approved, versioned dataset. The only interactive exception is a contained reviewer session, which checkers use to inspect staged results.
 
 ### Batch job walkthrough
@@ -365,10 +381,10 @@ These examples use generic values. Your project's thresholds, approvals and soft
 
 ### Example 1: Controlled (L1), importing a dataset and releasing two summary tables
 
-1. You submit an import request. It names the project, the source, the dataset, its intended use, any licence, and the dataset name and version it is published under.  
-2. The material stays in quarantine while the checks run. Each check result is recorded. A check that is not configured shows the status not scanned.  
-3. The data custodian reviews the request and approves it. You cannot approve your own request. The dataset appears in your project as a read-only, versioned input.  
-4. You open an interactive application in your instance and mount the dataset read-only. You do your analysis and save derived files in Workspace or Personal.  
+1. You submit an import request. It names the project, the existing platform snapshot it references, the purpose and the intended use. In this release the source must be a live, non-development platform snapshot; external upload, URL fetch and object-store attach are refused.  
+2. No bytes are quarantined or copied, and no checks run. The request carries one declared-checks list with `checks_state=not_performed`.  
+3. The data custodian reviews the request and records a decision. You cannot approve your own request. Approval records the decision only; no dataset version or read-only dataset appears.  
+4. You open an interactive application in your instance. Because no read-only dataset version is created in this release, you work with the material already available in the project and save derived files in Workspace or Personal.  
 5. You produce two tables. One gives counts by region. The other gives mean values by age band. Apply the project's small-cell threshold. Check that no value can be worked out from another value.  
 6. You stage the two tables in the staging area. You write the purpose and usage note, and you submit the request with its manifest.  
 7. The advisory check report is attached to the request. One qualified independent checker reviews the frozen manifest and approves it.  
@@ -403,7 +419,7 @@ Find the symptom in the table and take the next step. Most refusals give a reaso
 | You see                                       | Why                                                                                                   | What to do                                                                                                                                    |
 | :-------------------------------------------- | :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
 | Access denied                                 | You lack the required instance role or the dataset approval                                           | Ask the project manager to check your role. Ask the data custodian to confirm the dataset approval. An invitation does not approve a dataset. |
-| Import held                                   | A required check is pending, failed or unavailable, or it was not configured                          | Check the status and reason. Correct the material, or wait for review. A failed or unavailable required check never turns into an approval.   |
+| Import request state                          | Import request states are pending/approved/refused/cancelled; held/checks running/expired are target-state | Check the request state and the decision note. A decision records approval only; no dataset version or read-only dataset is created in this release. |
 | Application will not start                    | It is not in the catalogue, its licence is missing, or its elastic size is not enabled                | Raise a software or entitlement request.                                                                                                      |
 | Tool you used in open Nuvolos                 | Not automatically allowed in a TRE project                                                            | Request it through the approved software or connection process.                                                                               |
 | Image refused at launch                       | The image is not on the approved list                                                                 | Request the software through the catalogue route.                                                                                             |

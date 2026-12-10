@@ -15,6 +15,12 @@ Nuvolos organises work into organisations, spaces and instances. A TRE project i
 
 Open is ordinary Nuvolos. It is not a TRE. The other three are valid TRE levels.
 
+> **Release availability.** This release offers Open (L0) and Controlled (L1)
+> only. Locked (L2), Enhanced (L3), researcher batch mode, contained reviewer
+> sessions and L2/L3 dual control are **target-state and not offered**.
+> Paragraphs marked *Target model* describe them; do not rely on them until the
+> deployment's profile statement records the capability.
+
 ### The Five Safes
 
 The Five Safes frame the whole arrangement: safe people, safe projects, safe settings, safe data and safe outputs. No single control establishes trust across all five. The table shows what Nuvolos provides for each Safe, and what the organisation provides. Check each deployment's evidence before relying on them.
@@ -63,9 +69,19 @@ If a deployment cannot cover a plane to the level's standard, that combination i
 
 ### Import airlock
 
-The import airlock is the governed route for data, code and other inbound material. It applies at Controlled, Locked and Enhanced. Incoming material first lands in a per-request quarantine. No project workload can read, mount or run it there.
+> **Status: [NOT IN THIS RELEASE] — import intake.** This deployment records an
+> import request as an evidence-only custody decision over an existing, live,
+> non-development platform snapshot. It does not quarantine or copy bytes, run
+> or gate checks, execute intake, publish a dataset version or expose a
+> read-only mount. External upload, URL fetch and object-store attach are
+> refused. Approval records the decision only and creates no data version.
+> These are target-design capabilities.
 
-Configured checks then run and record their results. A custodian who is not the requester decides: approve, return for changes or reject. The custodian decides under the data owner's authority. Approved material is published as a named, read-only version. A failed or missing required check blocks approval. The import fails closed.
+The import airlock is the governed route for data, code and other inbound material. It applies at Controlled, Locked and Enhanced. The target design is a per-request quarantine with configured checks and a published read-only version. This release does not execute it; see the status block.
+
+#### Target model
+
+Configured checks run and record their results. A custodian who is not the requester decides: approve, return for changes or reject, under the data owner's authority. A failed or missing required check blocks approval. The import fails closed.
 
 ### Output airlock
 
@@ -106,6 +122,8 @@ Nuvolos lists browser surfaces and web IDEs without a server-side control point 
 
 ### Batch at Locked
 
+*Target model (not in this release).*
+
 At Locked, researchers may only submit analysis code as batch jobs. Each job runs against approved, versioned, read-only inputs, on approved and pinned software, in isolated storage. There are no interactive researcher sessions, no direct internet and no outside model or API calls.
 
 Researchers follow progress and consumption through the run record. Outputs stay inside the project until they pass the output airlock. Output checkers review them in a contained reviewer session, where content can be inspected but not downloaded. AI and ML batch jobs are possible where the approved software and resources allow.
@@ -132,7 +150,7 @@ The verdict page shows one state for each control in each cluster class. A clust
 
 Each level adds controls to the one below it. The platform enforces each TRE level for every instance and data path in its project.
 
-|                 | Open (L0)                                     | Controlled (L1)                                                                                                                             | Locked (L2)                                                                                                             | Enhanced (L3)                                                                                                                           |
+|                 | Open (L0)                                     | Controlled (L1)                                                                                                                             | Locked (L2) *Target model (not in this release).*                                                                       | Enhanced (L3) *Target model (not in this release).*                                                                                     |
 | :-------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
 | Intended use    | Teaching and open science.                    | Interactive research with governed import and export.                                                                                       | Batch analysis of sensitive data under the data owner's conditions.                                                     | Batch analysis that needs dedicated placement and tighter operations.                                                                   |
 | Sessions        | Ordinary sessions.                            | Interactive applications, delivered through the remote-desktop sidecar.                                                                     | No interactive researcher sessions. Batch jobs only, plus contained reviewer sessions for checkers.                     | As Locked.                                                                                                                              |
@@ -158,7 +176,7 @@ Each project moves through seven stages. Each stage has named actors. No sensiti
 
 1. **Request and approval.** The project owner proposes the purpose, people, datasets, resources and agreement, and names a project manager. Nuvolos records required legal and data-controller decisions separately from the project approval.  
 2. **Set up.** An authorised platform user creates the space at the chosen level. The infrastructure operator confirms that the level and resources are supported. Unsupported combinations are refused.  
-3. **Import.** A requester submits an import request. Material is quarantined and checked. A custodian who is not the requester decides: approve, return for changes or reject.  
+3. **Import.** A requester submits an import request. In this release the request records an evidence-only decision over an existing platform snapshot; no bytes are quarantined and no checks run. A custodian who is not the requester records the decision: approve, return for changes or reject.  
 4. **Work.** Researchers use the tools the level permits. At Controlled they work in interactive sessions. At Locked they submit batch jobs and read the run record.  
 5. **Output.** The researcher selects the exact files and submits an output request. At Controlled, at least one qualified checker decides. At Locked, two independent checkers must both approve. The data owner or a delegate holds release authority. At Controlled, a checker may hold it only if the data owner delegates it. At Locked, neither checker may exercise it.  
 6. **Operate.** Nuvolos records access, approvals, refusals, exports and operator actions. Operators act only under break-glass, with a second approver who is not the operator requesting access.  

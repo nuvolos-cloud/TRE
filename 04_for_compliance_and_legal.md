@@ -11,8 +11,16 @@ Nuvolos supports each of the Five Safes with a platform control, a record or a g
 | Safe people   | Unique accounts, multi-factor authentication through the identity provider, a role model, and training records that can gate sensitive access                    | Verify identity, run onboarding and training, and review access on a schedule                                             |
 | Safe projects | One TRE project maps to one space. Project and dataset approvals gate access, and the roster shows why each person has access                                    | Decide eligibility and purpose, name the project owner and manager, and keep the agreement current                        |
 | Safe settings | A protection level for each project: Controlled (L1), Locked (L2) or Enhanced (L3). The level applies to every instance, workload and data path in the project   | Choose the level, confirm the network controls the deployment enforces, and approve any change of level                   |
-| Safe data     | An import airlock with quarantine, checks that assist, a custodian decision, and a read-only versioned dataset. A failed or missing required check blocks intake | Appoint the custodian, obtain the data controller's agreement, and set the conditions of use                              |
+| Safe data     | An import airlock that in this release records an evidence-only custody decision over an existing platform snapshot; it does not quarantine, run checks, publish a dataset version or expose a read-only mount. Quarantine, assisting checks and a read-only versioned dataset are target-state | Appoint the custodian, obtain the data controller's agreement, and set the conditions of use                              |
 | Safe outputs  | An output airlock that stages exact bytes, freezes a checksummed manifest, runs advisory disclosure checks, and leaves the decision to a person                  | Appoint eligible output checkers, name the release authority, and set a policy for outputs that cannot be checked by hand |
+
+> **Status: [NOT IN THIS RELEASE] — import intake.** This deployment records an
+> import request as an evidence-only custody decision over an existing, live,
+> non-development platform snapshot. It does not quarantine or copy bytes, run
+> or gate checks, execute intake, publish a dataset version or expose a
+> read-only mount. External upload, URL fetch and object-store attach are
+> refused. Approval records the decision only and creates no data version.
+> These are target-design capabilities.
 
 &nbsp;
 
@@ -238,12 +246,19 @@ The gate rules are:
 
 ### Import intake sequence
 
-1. **Request.** A project member states what comes in, where from, why, and the version it becomes.  
-2. **Quarantine.** The bytes land in a per-request area that no project workload can read, mount or execute.  
-3. **Checks.** Configured checks run. Each outcome is recorded, including checks that were not configured or could not inspect the item.  
-4. **Fail closed.** A required check that fails or cannot run blocks promotion. A check that was not configured can proceed only if the intake policy permits it and a non-requester human records the risk decision.  
-5. **Custodian decision.** An authorised custodian approves, returns for changes or rejects with reasons. The requester or executor cannot approve their own action. No agent can decide. Under the proposed profile policy, Locked (L2) also needs data-owner approval for new datasets. Enhanced (L3) needs a separate data-owner decision.  
-6. **Publication.** Approved material becomes a named, read-only dataset version. The record binds it to checksums or a versioned table identifier, with the source, request, approver, decision and date.
+> **Status: [NOT IN THIS RELEASE] — import intake.** This deployment records an
+> import request as an evidence-only custody decision over an existing, live,
+> non-development platform snapshot. It does not quarantine or copy bytes, run
+> or gate checks, execute intake, publish a dataset version or expose a
+> read-only mount. External upload, URL fetch and object-store attach are
+> refused. Approval records the decision only and creates no data version.
+> These are target-design capabilities.
+
+1. **Request.** A project member states what comes in, which existing platform snapshot it references, why, and the intended use.  
+2. **Evidence record.** The request references an existing, live, non-development platform snapshot. No bytes are quarantined or copied.  
+3. **Declared checks.** The request carries one declared-checks list with `checks_state=not_performed`; no check runs or gates the decision.  
+4. **Custodian decision.** An authorised custodian approves, returns for changes or rejects with reasons. The requester or executor cannot approve their own action. No agent can decide.  
+5. **Decision only.** Approval records the decision and creates no dataset version or read-only mount. Publication is a target-design capability.
 
 ### Release sequence
 

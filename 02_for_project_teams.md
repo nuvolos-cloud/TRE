@@ -223,52 +223,68 @@ To move material down:
 
 ## As a data custodian: approve an import
 
-You approve, return or reject each import request. Checks assist your decision, but you make it. You cannot decide a request you made, and no agent or machine identity can decide one.
+You record the decision on each import request. In this release no checks run, so nothing else assists the decision; configured checks are target-state. You cannot decide a request you made, and no agent or machine identity can decide one.
 
-### What you see in quarantine
+### What you see in the request
 
-Each request arrives in quarantine. Quarantine is a per-request area that no project workload can read, mount or execute. Nothing in quarantine is visible to the project's instances.
+> **Status: [NOT IN THIS RELEASE] — import intake.** This deployment records an
+> import request as an evidence-only custody decision over an existing, live,
+> non-development platform snapshot. It does not quarantine or copy bytes, run
+> or gate checks, execute intake, publish a dataset version or expose a
+> read-only mount. External upload, URL fetch and object-store attach are
+> refused. Approval records the decision only and creates no data version.
+> These are target-design capabilities.
 
-| Item              | What it shows                                                                                                                                                 |
-| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Request           | What is being brought in, where it comes from, why the project needs it, the intended use, any licence or terms, and the dataset name and version it becomes. |
-| Quarantined bytes | The staged files, held where project compute cannot reach them.                                                                                               |
-| Check results     | Each configured check, its outcome, and any item it could not inspect.                                                                                        |
-| Status labels     | "Not scanned", "not covered" or "check not performed". A missing check never appears as a pass.                                                               |
-| Requester         | The person who submitted the request. You cannot decide a request you submitted.                                                                              |
+In this release a request is an evidence-only custody record, so no bytes are staged for you to inspect.
+
+| Item      | What this release shows                                                            |
+| :-------- | :---------------------------------------------------------------------------------- |
+| Request   | Source snapshot label/id, purpose, state, requester id, decision note              |
+| Source    | Supported plane is a live non-development platform snapshot only                   |
+| Checks    | One declared-checks list and `checks_state=not_performed`                          |
+| Status    | `pending`, `approved`, `refused`, `cancelled` (plus `returned` after P4)           |
+| Requester | Requester principal is returned by the detail route after P4                       |
+
+### Target model
+
+A per-request quarantine holds the staged files, where project compute cannot reach them. The request records the intended use, any licence or terms, and the dataset name and version it becomes.
 
 Configured checks can include malware and security scanning, format and integrity checks, metadata or disclosure pre-screening, and licence and category tagging. Each result is recorded against the request.
 
 A required check that fails or cannot run blocks promotion. The request is held with a reason. No approval path exists around it. If a check is not configured or does not support the item, the material proceeds only where the intake policy permits that case. An authorised person other than the requester must then record a risk decision. Otherwise, the material stays in quarantine or is rejected.
 
-### Decide the request
+#### Decide the request
 
-1. Open the request in quarantine.  
-2. Read the request. Confirm the purpose, the terms and the version name.  
-3. For data from outside Nuvolos, confirm that the source's own release procedure is recorded in the request. If it is not, refuse.  
-4. Read each check result. Note every item marked "check not performed" or "not covered".  
-5. If the intake policy allows an uncovered case, decide whether to record the risk decision yourself. You must not be the requester.  
-6. Confirm that the version name is new.  
-7. At Locked (L2), confirm that the data owner has approved any new dataset. At Enhanced (L3), confirm that a separate data-owner decision is recorded. Step 7 reflects the proposed profile policy.  
+*Target model (not in this release).*
+
+1. Open the request.  
+2. Read the request. Confirm the purpose and the terms.  
+3. Confirm that the request references an existing, live, non-development platform snapshot. External upload, URL fetch and object-store attach are refused.  
+4. In the target design, review each configured check result and note every item marked "check not performed" or "not covered".  
+5. If the target intake policy allows an uncovered case, the custodian would record the risk decision. The custodian must not be the requester.  
+6. In the target design, confirm that the version name is new.  
+7. At Locked (L2), the target design requires the data owner's approval for any new dataset; at Enhanced (L3), a separate data-owner decision. This reflects the proposed profile policy.  
 8. Decide, and record your reasons.
 
-| Decision                  | Effect                                                               |
-| :------------------------ | :------------------------------------------------------------------- |
-| Approve                   | Publishes the named read-only version for the project.               |
-| Return for changes        | Keeps the request unpublished. The requester fixes it and resubmits. |
-| Reject                    | Closes the request with reasons. The quarantine record is kept.      |
-| Withdraw (requester only) | Closes the request. Nothing is published.                            |
+| Decision                  | Effect                                                                                                                |
+| :------------------------ | :-------------------------------------------------------------------------------------------------------------------- |
+| Approve                   | Records the decision. In this release it creates no dataset version or read-only mount; publishing a named read-only version is target-state. |
+| Return for changes        | Leaves the request open. The requester fixes it and resubmits.                                                        |
+| Reject                    | Closes the request with reasons. The request record is kept.                                                          |
+| Withdraw (requester only) | Closes the request. No version is created.                                                                            |
 
 Your authority comes from the data owner's agreement, not from a platform role. If you are not the data owner, you must be a named delegate with a recorded scope.
 
 ### Versions
 
-- Name each approved version. Nuvolos refuses publication as an existing version, so every import creates a new version.  
-- The version record binds file bytes to checksums. It binds table data to an immutable version identifier. It also records the source, request, approver, decision and date.  
-- A version never changes. Correcting or extending data needs a new version and a new decision.  
-- Project workloads read an approved version through a read-only mount or a versioned query path.  
-- Your deployment's policy decides whether a superseded version is retired or kept. Nuvolos does not silently re-point a superseded version.  
-- Any change to the source bytes, the version or the terms after approval invalidates the approval. The material returns to the request stage.
+*Target model (not in this release).*
+
+- In the target design, every approved import creates a named version, and Nuvolos refuses publication as an existing version.  
+- The target version record would bind file bytes to checksums, table data to an immutable version identifier, and the source, request, approver, decision and date.  
+- In the target design a version never changes; correcting or extending data needs a new version and a new decision.  
+- In the target design, project workloads would read an approved version through a read-only mount or a versioned query path.  
+- In the target design, your deployment's policy decides whether a superseded version is retired or kept; Nuvolos does not silently re-point a superseded version.  
+- In the target design, any change to the source bytes, the version or the terms after approval invalidates the approval and returns the material to the request stage.
 
 ### Limits
 
@@ -319,15 +335,23 @@ Record reasons for every return and every rejection. Requesters see them. A refu
 
 ### Controlled (L1) compared with Locked (L2) and Enhanced (L3)
 
+> **Release availability.** This release offers Open (L0) and Controlled (L1)
+> only. Locked (L2), Enhanced (L3), researcher batch mode, contained reviewer
+> sessions and L2/L3 dual control are **target-state and not offered**.
+> Paragraphs marked *Target model* describe them; do not rely on them until the
+> deployment's profile statement records the capability.
+
 |                      | Controlled (L1)                                                                         | Locked (L2) and Enhanced (L3)                                                         |
 | :------------------- | :-------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
-| Checkers needed      | At least one qualified, independent checker                                             | At least two qualified, independent checkers, both approving                          |
-| Your environment     | An ordinary project session under your own platform identity                            | Contained reviewer session. You inspect the content and cannot download it.           |
-| Session controls     | Screen-only streaming, with the controls described under Session controls at Controlled | The same, with paste-in also blocked                                                  |
-| If checkers disagree | Not applicable. One checker decides.                                                    | Nothing is released until both are satisfied, or the request is returned or rejected. |
-| Release authority    | Data owner or delegate, or an independently delegated eligible checker                  | Data owner or authorised delegate, who is neither checker for that output             |
+| Checkers needed      | At least one qualified, independent checker                                             | *Target model (not in this release).* At least two qualified, independent checkers, both approving |
+| Your environment     | An ordinary project session under your own platform identity                            | *Target model (not in this release).* Contained reviewer session. You inspect the content and cannot download it. |
+| Session controls     | Screen-only streaming, with the controls described under Session controls at Controlled | *Target model (not in this release).* The same, with paste-in also blocked             |
+| If checkers disagree | Not applicable. One checker decides.                                                    | *Target model (not in this release).* Nothing is released until both are satisfied, or the request is returned or rejected. |
+| Release authority    | Data owner or delegate, or an independently delegated eligible checker                  | *Target model (not in this release).* Data owner or authorised delegate, who is neither checker for that output |
 
 ### Two checkers at Locked (L2) or Enhanced (L3)
+
+*Target model (not in this release).*
 
 Locked or Enhanced needs two checkers, and both must approve. A single approval releases nothing.
 
