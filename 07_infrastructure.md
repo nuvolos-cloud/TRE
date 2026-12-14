@@ -1,38 +1,61 @@
 # Infrastructure
 
-This page maps the infrastructure behind a Nuvolos Trusted Research Environment (TRE): the control plane, the workload and data planes, identity and ingress, sessions, airlocks, audit, deployment and operations. It is written for infrastructure operators, security architects, auditors and technical project owners. It is a description of how the system is put together, not a promise that every control is available in every deployment.
+This page maps the infrastructure behind a Nuvolos Trusted Research
+Environment (TRE): the control plane, the workload and data planes, identity
+and ingress, sessions, airlocks, audit, deployment and operations. It is
+written for platform operators, hosting operators, security architects, auditors and
+technical project owners, and it is the reference that acceptance tests and
+implementation work are measured against.
 
-## 1. Status and how to read this page
-
-The code pins are backend `nv-backend-tre` at `2cd1210`, frontend `nv-frontend-tre` at `28095ac`, and this documentation worktree at `535026c`. The backend pin is the authority for every infrastructure claim below. The existing design documents `tre_protectedness_role_grid.md`, `tre_airlock_operations.md` and `tre_compute_jobs_system_map.md` predate the last fixes and are stale in places; do not use them as the source for this page.
-
-A code-level capability and a deployment-level claim are different things. A component can be present and wired in source and still be unavailable because a config switch is off, a PVC is missing, or the deployment's evidence has not been signed. The verdict page and the machine-readable `tre.deployment-limits/v1` profile are the deployment's statements; this page explains what those statements are describing.
-
-### Labels used on this page
-
-| Label | Meaning |
-| :--- | :--- |
-| **Current** | Code exists at `2cd1210`, is wired into a running path, and has no deployment switch that makes it unavailable by default. |
-| **Current (gated)** | Code is shipped and wired, but a deployment switch, an evidence gate, or a required attestation makes it unavailable until the deployment enables or records it. |
-| **Partial** | One path is enforced and a named remainder is not. The remainder is stated, not implied. |
-| **Target** | Design only. There is no enforcing code at this pin. Do not cite it as delivered. |
-| **Not in release** | The schema, route or policy refuses the capability. This is stronger than Target: an attempt fails closed. |
-
-A **Current** label is a code claim. It does not mean the deployment has signed evidence for the control, and it does not override the verdict page's `not proven` state. Where this page says "the deployment must record", the deployment has an obligation that the shipped code deliberately does not satisfy on its own.
+## 1. About this page
 
 ### Scope
 
-In scope: the shared parent cluster, optional tenant clusters, the control plane, storage and data planes, compute placement, edge and network, session delivery, airlocks, audit and evidence, and the deployment switches that change availability.
+In scope: the shared parent cluster, tenant clusters, the control plane,
+storage and data planes, compute placement, edge and network, session
+delivery, airlocks, audit and evidence, the operations plane (monitoring,
+alerting, CI/CD and privileged access), and the configuration that shapes a
+deployment.
 
-Out of scope: commercial terms, legal sufficiency, organisation policy, and individual project configuration. Those are covered in [02_for_project_teams.md](02_for_project_teams.md) and [04_for_compliance_and_legal.md](04_for_compliance_and_legal.md). Roles, capabilities and the protection-level matrix are in [06_role_system.md](06_role_system.md). Vocabulary is defined in [05_glossary.md](05_glossary.md); this page uses those definitions.
+Out of scope: commercial terms, legal sufficiency, organisation policy and
+individual project configuration. Those are covered in
+[02_for_project_teams.md](02_for_project_teams.md) and
+[04_for_compliance_and_legal.md](04_for_compliance_and_legal.md). Roles, grants, the action catalogue and the level
+matrices are in
+[06_role_system.md](06_role_system.md). Vocabulary is defined in
+[05_glossary.md](05_glossary.md).
 
-### Release position in one paragraph
+### Evidence is per deployment
 
-Open (L0) and Controlled (L1) are offered. Locked (L2), Enhanced (L3), researcher batch mode, contained reviewer sessions and L2/L3 dual control are not in this release. The batch job contract exists in code but batch **submission and mint** are gated by `COMPUTE_JOBS_ENABLED=false`; the job contract, `/v1/jobs`, executor, airlock kinds, output/log staging and the read/list/cancel/receipt/log/pool-inventory routes are shipped, so "batch is absent" is the wrong statement and "batch is available" is also wrong. Import intake is evidence-only: no quarantine, check engine, publication or read-only mount runs. Controlled sessions are not internet-blocked by default. The committed egress verdict snapshot is all `OPEN` with `claim_status=pending_signoff` and no signoffs, so agent placement refuses `profile_not_available` even though the placement code exists.
+A control is a property of code, configuration and infrastructure together.
+Nuvolos therefore states its controls per **cluster class**: each class has a signed-off evidence record, and the verdict page shows the state of every
+control on every class. A deployment offers a protection level only on
+classes whose evidence covers that level's controls. §10.3 describes the
+verdict page.
+
+### Protection levels in one paragraph
+
+Four levels exist. **Open (L0)** is ordinary Nuvolos. **Controlled (L1)** is
+governed interactive research: sidecar-delivered sessions, default-deny
+egress with approved destinations, import and output airlocks, agents with
+sponsors, and batch jobs. **Locked (L2)** is batch-only: no researcher
+sessions, no internet, approved pinned software, whole job-input approval,
+two independent checkers and a contained reviewer session. **Enhanced (L3)**
+is Locked on a dedicated deployment — a complete, separate Nuvolos
+installation — with per-plane documented custody and tighter platform operator access (§7.4).
+Enhanced is the only level that requires its own deployment.
 
 ## 2. Topology and plane vocabulary
 
-A deployment has two kinds of Kubernetes control plane. The **parent** cluster is the TRE control plane: it runs the APIs, workers, informer, audit jobs and, unless the space resolves to a tenant, the session and Job workloads. A **tenant** cluster is a separate control plane with its own API server, go-informer, `nv-apps` namespace and storage classes. The parent reaches it through a stored kubeconfig. Parent and tenant are not namespaces of one cluster.
+A deployment has two kinds of Kubernetes control plane. The **parent**
+cluster is the TRE control plane: it runs the APIs, workers, informer, audit
+jobs and, unless a space resolves to a tenant, the session and Job workloads.
+A **tenant** cluster is a separate control plane with its own API server,
+go-informer, `nv-apps` namespace and storage classes, reached by the parent
+through a stored kubeconfig. Parent and tenant are separate clusters, not
+namespaces of one cluster.
+
+The job-to-model-gateway route applies at Controlled only. At Locked and Enhanced the model gateway route is refused (§7.1, §7.3).
 
 ```mermaid
 flowchart TB
@@ -43,35 +66,38 @@ flowchart TB
   end
 
   subgraph E["Edge — parent deployment"]
-    GW["Envoy Gateway HTTPRoute<br/>Coraza WAF failOpen=false<br/>local rate limit"]
-    TRT["TUS HTTPRoute (optional)"]
+    GW["Envoy Gateway HTTPRoute<br/>Coraza WAF, fail closed<br/>rate limits"]
+    TRT["TUS HTTPRoute"]
   end
 
   subgraph P["Parent cluster — TRE control plane"]
-    API["nv-backend-api<br/>private /v1 :5000"]
+    API["nv-backend-api<br/>private /v1"]
     PUB["nv-public-api"]
     WK["Celery workers<br/>critical · normal · low<br/>docker_export · tus_finalizer"]
-    RB[("Redis broker")]
-    RS[("Redis store")]
+    RB[("Redis broker, HA")]
+    RS[("Redis store, HA")]
     PG[("PostgreSQL<br/>app schema + audit.audit_event")]
     INF["go-informer<br/>Deployments · Pods · Nodes<br/>Jobs · Services"]
-    CR["Audit verify 02:17<br/>Audit export 02:30 (suspended)"]
-    TUS["TUS receiver/finalizer<br/>(optional)"]
+    SCH["Sweep scheduler"]
+    CR["Audit verify<br/>Audit export"]
+    TUS["TUS receiver and finalizer"]
+    MG["Model gateway"]
   end
 
   subgraph D["Data planes"]
     FS["CephFS instance subvolumes"]
-    SNP["Ceph + Snowflake snapshots"]
+        TBL["Tables<br/>Snowflake (Nuvolos-hosted default)"]
+    SNP["Ceph + Snowflake snapshots (Nuvolos-hosted default)"]
     BKP["Restic backups<br/>Azure Blob or S3"]
     BLK["Bulk storage<br/>Azure Files · Ceph RGW S3 · CephFS-EC"]
-    STG["Staging<br/>TUS · job output/log · airlock"]
+    STG["Staging and quarantine<br/>TUS · import · job output/log · airlock"]
     LOG["Session logs<br/>Fluent Bit / OpenSearch"]
-    EXT["External store<br/>tenant S3 · Snowflake external · recipient"]
+    EXT["External store<br/>tenant S3 · Snowflake external (Nuvolos-hosted default) · recipient"]
   end
 
   subgraph WL["Workloads"]
     SES["Session Deployment + Service + NetworkPolicy<br/>application + x-sidecar"]
-    JOB["batch/v1 Job<br/>restricted profile (gated)"]
+    JOB["batch/v1 Job<br/>restricted job profile"]
   end
 
   subgraph T["Tenant cluster — separate control plane"]
@@ -81,7 +107,7 @@ flowchart TB
   end
 
   subgraph AIR["Airlock boundary"]
-    DOOR["Public door<br/>GET/HEAD single-use capability URL"]
+    DOOR["Public door<br/>single-use capability URL"]
     RCP["Named recipient"]
   end
 
@@ -97,20 +123,27 @@ flowchart TB
   API --> WK
   WK --> PG
   INF --> API
+  SCH --> API
   API --> SES
   API --> JOB
   API --> TAPI
   TAPI --> TWL
   TST --> TWL
-  WK --> FS
+    WK --> FS
+  WK --> TBL
+  SES --> TBL
+  JOB --> MG
+
   WK --> SNP
   WK --> BKP
   WK --> BLK
   API --> STG
   WK --> STG
+  TUS --> STG
   SES --> FS
   SES --> BLK
   SES --> LOG
+  SES --> MG
   JOB --> STG
   API --> EXT
   API --> DOOR
@@ -119,310 +152,842 @@ flowchart TB
   CR --> PG
 ```
 
-The gateway lives in `envoy-gateway-system`; workloads live in `nv-apps` on the parent or the tenant; the session log store is `nv-logging`; the backend release namespace is chart-configurable and is typically `nuvolos`. The Helm render is not the whole deployment: PostgreSQL, Ceph, object storage, DNS, certificates, Envoy Gateway, OpenSearch and tenant control planes are external prerequisites. See `charts/nv-backend`, `charts/nv-backend-init`, `charts/nv-public` and `charts/nv-apps`.
+The gateway lives in `envoy-gateway-system`; workloads live in `nv-apps` on
+the parent or a tenant; the session log store is `nv-logging`; the backend
+release namespace is typically `nuvolos`. PostgreSQL, Ceph, object storage,
+DNS, certificates, Envoy Gateway, OpenSearch and tenant control planes are
+external prerequisites that each deployment provisions alongside the Helm
+charts.
 
-The **workload/egress boundary** is the line around a session or Job pod. The platform's governed byte-returning surfaces are the session application, reached only through its sidecar and the platform proxy, and the airlock door. That statement is not a claim that no other bytes can leave: the baseline session NetworkPolicy permits public egress, and screenshots, retyping and browser-owned channels remain. A governed surface is a surface the platform can gate and record; it is not a complete containment boundary.
+The **workload boundary** is the line around a session or Job pod. Bytes
+cross it only through governed surfaces: the session application, reached
+through its sidecar and the platform proxy; the approved egress destinations
+and the model gateway; the import quarantine; and the airlock door. Each of
+these surfaces is gated and recorded.
 
 ### Plane vocabulary
 
 | Term | Meaning on this page |
 | :--- | :--- |
-| **Control plane** | The layer that configures and enforces access, protection levels, requests and records. It is the parent API, workers, database, informer and audit jobs. It is separate from the workloads it governs. |
-| **Data plane** | A distinct place where data can sit. Eight planes have enforced close-out disposition rows: `instance_files`, `tables`, `bulk_storage`, `snapshots`, `backups`, `external_store`, `logs`, `staging` (`app/model/tre_closeout_disposition.py:13-34`). |
+| **Control plane** | The layer that configures and enforces access, protection levels, requests and records: the parent API, workers, database, informer, scheduler and audit jobs. It is separate from the workloads it governs. |
+| **Data plane** | A distinct place where data can sit. Eight planes carry close-out disposition rows: `instance_files`, `tables`, `bulk_storage`, `snapshots`, `backups`, `external_store`, `logs`, `staging`. Close-out also records a key disposition. |
 | **Workload plane** | The pods, Deployments, Services and Jobs that run application or analysis code, in `nv-apps` on the parent or a tenant. |
-| **Edge** | Envoy Gateway, its HTTPRoutes, the Coraza WAF, local rate limits and TLS termination. |
-| **Cluster class** | An infrastructure enforcement and evidence scope such as `serverscom_parent`, `azure_vmss_burst`, `kamaji_tenant` or `azure_aks`. Classes are frozen in `app/core/tre/roster.py:24-45`. |
-| **Deployment** | A specific combination of infrastructure, configuration and operating entity. Evidence claims are per deployment, and infrastructure-dependent controls are never assumed equal across deployments. |
-| **Tenant** | The deployment-defined isolation and account scope used for per-tenant enforcement, audit views and notices. It is not assumed to be one organisation or one tenant cluster. |
-| **Egress** | Data leaving a project. The airlock governs the enumerated file routes; other network and session paths have their own controls, which are weaker today. |
-| **Staging** | A restricted intermediate area: TUS upload staging, job output and log staging, airlock content and manifests. It is not the instance filesystem. |
+| **Edge** | Envoy Gateway, its HTTPRoutes, the Coraza WAF, rate limits and TLS termination. |
+| **Operations plane** | The tools and identities that run the platform: monitoring and alerting, the central log store, CI/CD, platform service accounts and every privileged access path (§7.4, §11.5). |
+| **Cluster class** | An infrastructure enforcement and evidence scope, such as `serverscom_parent`, `azure_vmss_burst`, `kamaji_tenant` or `azure_aks`. |
+| **Deployment** | A specific combination of infrastructure, configuration and operating entity. Evidence claims are per deployment and per class. |
+| **Dedicated deployment** | A complete, separate Nuvolos installation — its own cluster, API, database and audit store — serving one tenant. Required for Enhanced. A dedicated deployment is an installation whose clusters each have a cluster class. |
+| **Tenant** | The customer under contract, represented by its account resource pool and the pools beneath it. Pool mappings decide which organisations and spaces belong to a tenant; audit views and notices follow them. A tenant may run on shared clusters, on a tenant cluster or on a dedicated deployment. |
+| **Egress** | Data leaving a project. Every egress path is either an airlock, an approved destination, the model gateway, the name resolver (§7.1), or refused. The governed routes are listed in the channel register (§7.5). |
+| **Staging** | A restricted intermediate area: TUS upload staging, import quarantine, job output and log staging, and airlock content and manifests. It is never the instance filesystem. |
 
 ## 3. Tenant, organisation, space and instance
 
-The platform hierarchy is not the same as the infrastructure hierarchy. The database records organisations, resource pools, spaces and instances; the infrastructure records tenants, clusters, node pools and namespaces. The two meet through the resource pool.
+The platform hierarchy and the infrastructure hierarchy meet through the
+resource pool. The database records organisations, resource pools, spaces and
+instances; the infrastructure records tenants, clusters, node pools and
+namespaces.
 
-| Level | What it is | Source of truth | Infrastructure consequence |
-| :--- | :--- | :--- | :--- |
-| **Tenant** | Billing and identity container with `TenantRole` (`MANAGER`, `MEMBER`) and an optional `data_retention_period`. | `app/model/tenant.py:15-80`; `app/core/tenant.py:59-70` | A tenant is not an organisation foreign key. Organisations attach to a tenant through resource pools (`ResourcePool.tntid`). `data_retention_period` has no reader, so it is not an enforced retention control. |
-| **Organisation** | Customer and administration container: organisation roles, billing, space and resource-pool mapping. | `app/model/org.py:7-80` | Organisation roles are administrative labels, not TRE data grants. Audit reads are per organisation in this release, never a cross-tenant union. |
-| **Resource pool** | Account and wallet tree plus space and dataset mappings; owns node pools and budgets. | `app/model/resource_pool.py:117-274,390-470` | The nearest ACCOUNT pool in the space's chain supplies the tenant cluster and the allowed node pools (`app/core/space_placement.py:31-58`). |
-| **Space** | One TRE project or one dataset space. Carries `tier` (`open` or `controlled` only). | `app/model/space.py:120-130,188-260,350-355` | The tier applies to every instance, workload and data path in the space. The database CHECK `tier IN ('open','controlled')` is authoritative. |
-| **Instance** | Work area inside a space; files and applications. | `app/model/instance.py:21-150` | An instance is not a security boundary. Instance roles narrow UI capability; they do not replace or widen the space tier gate. |
+| Level | What it is | Infrastructure consequence |
+| :--- | :--- | :--- |
+| **Tenant** | The customer under contract, with a data retention period. | A tenant is represented by its account resource pool. Organisations and spaces belong to a tenant through pool mappings. The tenant retention period drives retention across its data planes (§5.3). |
+| **Organisation** | Customer and administration container: organisation roles, billing, space and resource-pool mapping. | Organisation roles are administrative, never TRE data grants. Audit reads follow resource-pool mappings and never cross tenants. |
+| **Resource pool** | The contract object: account and wallet tree, with organisation, space and dataset mappings; owns node pools and budgets. | The nearest account pool in a space's chain supplies the tenant cluster and the allowed node pools. A `COMPUTE_JOB` pool mapping enables batch jobs for a project. Budgets are hard caps: work stops when a budget is reached. Audit and evidence scope follows pool mappings. |
+| **Space** | One TRE project or one dataset space. Carries the protection level: `open`, `controlled`, `locked` or `sealed`. | The level applies to every instance, workload and data path in the space. |
+| **Instance** | A work area inside a space: files and applications. | An instance is not a security boundary. Instance roles narrow what a person can do; they never widen the space's level gate. |
 
-**Dataset spaces** are `SpaceType.VENDOR`; they are curated data assets, not working environments (`app/model/space.py:17-39`). A TRE project is one space.
+**Dataset spaces** are curated data assets, not working environments. A TRE
+project is one space.
 
-**Placement facts live on the space**, not on the node pool: `cluster_class`, `preflight` (the last passing report) and `pinned_nodepool` (`app/model/space.py:247-280`). The only writer is `app/core/space_placement.py:1-20`. A Controlled start resolves the class from the node pool and tenant record, probes storage, network and admission, and records the passing report (`app/core/admission.py:357-442`). A pinned pool that is not the requested pool refuses `node_pool_not_allowed` in the start path. There is no per-space record of individually approved GPU pools; that is a target-state control.
+A dataset space has its own record and gate, owned by its custodian. Its
+states are `active`, `suspended` and `closed`. While `active` it allows import,
+version approval, publication, conditions changes, and close-out of the dataset space. While `suspended` nothing new is imported or published, but conditions can still be changed or revoked. The
+information asset owner and controller representative duties attach to it.
+
+A project's mounts, data-use grants, sessions, runs, jobs and imports wait for
+`active`. Pre-activation acts are listed in 06 §7.2.
+
+**Placement facts live on the space**: its cluster class, the last passing
+preflight report, its pinned node pool and its approved GPU pools. A start
+resolves the class from the node pool and tenant record, probes storage,
+network and admission, and records the passing report. A request for a node
+pool the space is not pinned to, or a GPU pool it is not approved for, is
+refused.
+
+**Resources stop.** A project loses its resource-pool mapping, and
+the project suspends. A budget stop never suspends a project: it refuses all writes, stops application runs, job runs and anything that reads or writes data, and never deletes. The suspension
+sequence is in 06 §7.3, and the freeze is in §5.5 of this page.
+
+### Emergency level raise
+
+A platform operator creates an emergency level raise, and a distinct, named
+second approver confirms it on the same guarded route. The tenant is notified.
+It goes from Open to Controlled, or from Controlled to Locked, on the same
+cluster class, and only for spaces that have a project record. It never applies to Enhanced, which needs a
+migration. It is refused for a project in `draft`. When it is confirmed, existing content in the project is frozen as unattested until a custodian attests it (in-place import) or it is deleted; an ordinary level raise names that existing content in its re-attestation. It lasts 72 hours (§11.6). If no ordinary level decision confirms it
+by then, the level holds and the project suspends. The confirming ordinary
+level decision can be taken while the project is `suspended`.
 
 ## 4. Control plane
 
-The parent control plane is a Flask application behind Envoy Gateway, a Celery worker fleet, two Redis deployments, an external PostgreSQL database, a Go informer, optional TUS components, and two audit CronJobs. Workloads are created in `nv-apps` or a tenant cluster; the control plane does not run user code in its own pods.
+The parent control plane is a Flask application behind Envoy Gateway, a
+Celery worker fleet, highly available Redis for brokering and state, an
+external PostgreSQL database, a Go informer, the TUS components, a sweep
+scheduler, the model gateway and the audit jobs. User code never runs in
+control-plane pods; workloads run in `nv-apps` on the parent or a tenant.
 
-| Component | Runtime and placement | Responsibility | Status | Anchor |
-| :--- | :--- | :--- | :--- | :--- |
-| Private API | `nv-backend-api`, gunicorn `:5000` | All authenticated application and TRE routes; `/v1/*` private surfaces | Current | `app/__init__.py:505-579,1704-1721`; `charts/nv-backend/templates/api-deployment.yaml` |
-| Public API | `nv-public-api`, same image | Public unauthenticated or bearer surfaces; no private `/v1` | Current | `charts/nv-public/templates/deployment.yaml` |
-| Celery workers | Five queues: `critical`, `normal`, `low`, `docker_export`, `tus_finalizer` | Asynchronous deletes, snapshots and restic, TUS finalisation, sweeps, notifications | Current | `app/__init__.py:820-932`; `charts/nv-backend/charts/nv-backend-workers/values.yaml:95-138` |
-| Redis broker | `nv-redis-server`, one replica by default | Celery broker and result backend; Flask-Limiter storage | Current; single point of failure | `charts/nv-backend-init/templates/redis-deployment.yaml`; `app/__init__.py:620-640,1487-1520` |
-| Redis store | `nv-redis-store`, one replica, append-only | Caches, leases, dedupe and idempotency, rate counters, informer event versions | Current; single point of failure | `charts/nv-backend-init/templates/redis-store-deployment.yaml`; `app/core/utils.py:1436-1446` |
-| PostgreSQL | External dependency | Single source of truth for application state, projects, runs, airlock rows and audit | Current; HA topology is a deployment concern and is absent from the charts | `app/model/audit.py:1-130`; `app/core/audit_chain.py:1-40` |
-| go-informer | Deployment `:6000` in `nv-apps` | Caches Deployments, Pods, Nodes, Jobs and Services; pushes deployment, pod and node metadata to `/internal/informer/*`; Services and Secrets stay cache-only; tenant copies send `X-Tenant-Cluster` | Current | `go-informer/main.go:46-49,684-745`; `charts/nv-backend-init/templates/go-informer-deployment.yaml` |
-| Job observe lane | `/internal/informer/jobs/observe` | The only ingestion route for run Jobs and pods; binds events to attempt, Job UID and tenant; authenticates and parses, then delegates application to `observe_apply` rather than holding a second state machine | Current | `app/controller/job_observe_controller.py:1-100`; `app/core/runs/observe_apply.py:1052-1100`; `go-informer/jobs.go:1-120` |
-| TUS receiver | Optional dedicated pods plus an RWX staging PVC | Resumable upload into a restricted staging volume; the backend authorises each request | Current (gated); disabled by default | `tus_receiver.py:1-40`; `charts/nv-backend/templates/tus-receiver.yaml`; `charts/nv-backend/values.yaml:39-90` |
-| TUS finalizer | Celery `tus_finalizer` queue or a dedicated Deployment | Copies staging bytes into instance storage after authorisation, with a bounded drain and lease | Current | `app/core/tus_finalizer.py:1-80`; `charts/nv-backend/values.yaml:68-90` |
-| Audit verifier | CronJob `nv-audit-verify` at 02:17 UTC | Recomputes chains and records the verdict | Current; enabled by default | `charts/nv-backend/values.yaml:236-246`; `charts/nv-backend/templates/audit-verify-cronjob.yaml` |
-| Audit export | CronJob `audit-postgres-export` at 02:30 UTC | JSONL plus GPG to a platform bucket, customer S3 or pull-only | Current (gated); suspended by default | `charts/nv-backend/values.yaml:247-264`; `charts/nv-backend/templates/audit-export-cronjob.yaml` |
-| Periodic sweeps | `POST /internal/sweeps/<key>` or CLI | Airlock reaper, queue metrics, clipboard audit, stuck runs, job reconcile, tier drift, run release drain, admission-bypass expiry, secret deletes | Current; the scheduler is external to this repository | `app/core/tre/sweeps.py:62-262`; `app/controller/airlock_controller.py:4544-4569` |
+| Component | Runtime and placement | Responsibility |
+| :--- | :--- | :--- |
+| Private API | `nv-backend-api`, gunicorn | Every authenticated application and TRE route, including `/v1/*`. |
+| Public API | `nv-public-api`, same image | Public and bearer surfaces; no private `/v1` routes. |
+| Celery workers | Queues `critical`, `normal`, `low`, `docker_export`, `tus_finalizer` | Asynchronous deletes, snapshots and restic, TUS finalisation, notifications and sweep work. |
+| Redis broker | Replicated with automatic failover | Celery broker and result backend; rate-limit storage. |
+| Redis store | Replicated with automatic failover, append-only persistence | Caches, leases, dedupe and idempotency keys, rate counters, informer event versions. |
+| PostgreSQL | External, highly available, with point-in-time recovery | Single source of truth for application state, projects, runs, airlock records and the audit trail. |
+| go-informer | Deployment in `nv-apps`, one per cluster | Watches Deployments, Pods, Nodes, Jobs and Services; pushes deployment, pod and node metadata to `/internal/informer/*`. Tenant copies identify themselves with `X-Tenant-Cluster`. |
+| Job observe lane | `/internal/informer/jobs/observe` | The single ingestion route for run Jobs and their pods. Binds each event to run attempt, Job UID and tenant, then hands it to the run state machine. |
+| TUS receiver | Dedicated pods with a restricted RWX staging volume | Resumable uploads into staging. The backend authorises every request. |
+| TUS finalizer | `tus_finalizer` queue or a dedicated Deployment | Moves authorised staging bytes into instance storage (Open, and Controlled once the working-file checks pass) or into import quarantine, with a bounded drain and a lease. |
+| Sweep scheduler | CronJobs shipped with the charts | Calls each sweep on its schedule and alerts on staleness (§4.5). |
+| Model gateway | Deployment on the parent | The single route for model calls from Controlled workloads to approved providers (§7.3). |
+| Audit verifier | Daily CronJob | Recomputes every chain and records the verdict. |
+| Audit export | Runs daily; continues when verification fails, with the failed range flagged | Encrypted JSONL to the tenant's destination: a platform bucket, customer S3 or a customer-pull export. |
 
 ### 4.1 API split
 
-The private API carries the authenticated product and every TRE route, including `/v1/*`. The public API is built from the same image and serves the public surfaces that do not require a private session. The split is enforced by the deployment and the application's route categories, not by separate code paths. Authentication categories are attached when a route is registered: public, JWT, JWT with an existing user, personal API key, agent API key, and the private API-key-or-JWT union (`app/__init__.py:505-579`). A route's category is the first gate; the route's own authorisation is the second.
+The private API carries the authenticated product and every TRE route. The
+public API is built from the same image and serves surfaces that do not need
+a private session. Each route is registered with an authentication category —
+public, JWT, JWT with an existing user, personal API key, agent API key, or
+the private API-key-or-JWT union. The category is the first gate; the route's
+own authorisation is the second. At Controlled and above, a personal API key
+is refused on TRE routes unless it was minted from an MFA sign-in (§7).
 
 ### 4.2 Workers and queues
 
-Celery uses five queue names with the release id appended (`app/__init__.py:820-865`). Default worker replicas are one `critical`, one `normal`, two `low`, one `docker_export` and no dedicated TUS worker unless the finalizer Deployment is enabled (`charts/nv-backend/charts/nv-backend-workers/values.yaml:95-138`). API, public API and worker replicas are configurable. The shipped defaults are sized for a deployment, not for a benchmark; capacity planning must not read a default replica count as a guarantee.
+Celery uses five queues, each suffixed with the release id so that releases
+sharing a broker never consume each other's work. API, public API and worker
+replicas are sized per deployment from measured load.
 
-### 4.3 Redis behaviour that changes failure analysis
+### 4.3 Redis behaviour
 
-- Flask-Limiter uses the Celery broker and has `in_memory_fallback_enabled=True` (`app/__init__.py:1487-1520`). A Redis outage degrades rate limits to per-process memory rather than failing every request. That is a degradation, not an equivalence: limits become local and approximate.
-- Agent-key cache entries last at most `AGENT_KEY_CACHE_TTL_SECONDS=60` (`app/core/agent_credentials.py:1-35`; `flask_default_variables.yaml:20-25`). The database is authoritative on every miss, and a failed eviction can leave a revoked key accepted for at most that bound.
-- Airlock re-issue and probe guards deliberately **fail open** on Redis errors, so a cache outage cannot deny a valid release link (`app/core/airlock/door.py:883-900`; `app/core/airlock/errors.py:1-20`). The release invariants are re-checked from the database at redemption, but a re-issue rate limit is not a database invariant.
-- Restic-migration claims **fail closed**: no claim means no migration (`app/core/redis_locks/restic_migration.py:1-60`).
+Redis holds caches and coordination state. The database stays authoritative
+for every decision, and each Redis-dependent behaviour has a defined outcome
+when Redis is briefly unavailable:
+
+- **Rate limits** fall back to per-process memory, so requests continue with
+  local, approximate limits.
+- **Agent-key cache** entries live at most 60 seconds. Every miss reads the
+  database, so a revoked key stops working within that bound.
+- **Door code attempts** are counted in the database. If the count cannot be
+  read, the door refuses the attempt.
+- **The link re-issue rate limit** allows the request, so a cache outage never
+  blocks a valid re-issue. The door re-checks every release invariant from
+  the database at redemption.
+- **Restic-migration claims** refuse: without a claim, no migration runs.
 
 ### 4.4 Informer contract and observation
 
-The informer watches `Deployments`, `Pods`, `Nodes`, `Jobs` and `Services`. Only deployments, pods and nodes have ordinary backend ingest routes; `Services` and `Secrets` are cache-only for HTTP query endpoints and have no ingest route. `Secrets` are watched only when the separate `watchSecrets` grant is on; tenant job informers set `watchSecrets=false` and `INFORMER_DISABLE_SECRETS=true` (`go-informer/main.go:698-722`; `charts/nv-backend-init/values.yaml:55-62`). Ordinary ingest routes are `/internal/informer/deployments|pods|nodes` (`go-informer/main.go:46-49`). The job lane is separate: it observes only Jobs and pods carrying `nv-run-id` and posts sanitised Job views and pod events to `/internal/informer/jobs/observe` (`go-informer/jobs.go:1-70`).
+The informer watches Deployments, Pods, Nodes, Jobs and Services. Deployment,
+pod and node changes are pushed to `/internal/informer/deployments|pods|nodes`.
+Services are cached for query endpoints. Tenant job informers do not watch
+Secrets. The job lane observes only Jobs and pods labelled with `nv-run-id`,
+and posts sanitised Job views and pod events to the job observe route.
 
-Run and Job observation is **pull-based** at the executor. Informer pushes are acceleration and health evidence, not the only terminal detector. The adapter reads the Job directly, and the reconcile sweep is the fallback (`app/core/runs/executors.py:495-520,1011-1020`; `app/core/runs/job_reconcile.py:1-30`). This is why an informer outage does not immediately turn a live Job into a lost one, and why a cluster outage is not treated as "Job gone".
+Run and Job observation combines three sources: informer pushes, a direct
+read of the Job by the executor, and a reconcile sweep. Informer pushes make
+observation fast; the direct read and the sweep make it complete. An informer
+outage therefore never turns a live Job into a lost one, and a cluster outage
+is never read as "Job gone". The informer also meters credit burn for running
+jobs, which drives the budget wall (§6.3).
 
 ### 4.5 Scheduler and sweeps
 
-There is no chart CronJob for the general sweep registry. A deployment supplies the scheduler that calls `POST /internal/sweeps/<key>` or the CLI, and monitors its staleness. The registry includes the airlock reaper, queue metrics, clipboard audit ingestion, stuck runs, job reconciliation, tier drift, run release drain, admission-bypass expiry and secret deletes (`app/core/tre/sweeps.py:62-262`). An unscheduled sweep is not a failed sweep; it is an operational gap, and it can delay reconciliations that the rest of this page assumes.
+The charts ship the scheduler for the sweep registry. Each sweep runs on its
+own schedule through `POST /internal/sweeps/<key>`, and the scheduler raises
+an alert when a sweep is late or failing. The registry covers the airlock
+reaper, import reaper, retention purges, queue metrics, clipboard audit
+ingestion, stuck runs, job reconciliation, level drift, run release drain,
+admission-bypass expiry and secret deletion. A control bypass ends when its
+time box runs out (§10.3), and only controls the evidence record marks as bypassable can be bypassed. Sweeps skip records under a preservation hold, and
+the output long-stop, release window, re-issue window and import expiry pause while a project is frozen (§5.5).
 
 ## 5. Data planes
 
-Eight data planes have an enforced close-out disposition row (`app/model/tre_closeout_disposition.py:13-34`). A project becomes `Closed` only when all eight rows exist and pass the close-out checks. Other places where data can sit are real, but they do not get a ninth or tenth disposition row; they map onto these eight or are explicitly ephemeral.
+Eight data planes carry a close-out disposition row, and close-out also
+records a key disposition for each key that protected project data. Backups use per-project keys at Enhanced; elsewhere the per-organisation key stays, and the key disposition states that backups expire on schedule. The
+custodian and the platform operator sign each row before the close-out is
+approved. A project becomes `closed` only when every check passes (§12.6).
+Every other place data can sit maps onto one of the eight, is ephemeral by
+design (§5.1), or is a control-plane record (§5.4).
 
-| Plane | Implementation | Enforcement and lifecycle | Residual and gap | State | Anchors |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Instance files** | CephFS subvolume per instance (`instance-<iid>`), mounted as the instance PVC; Azure Files path is legacy. `URIFile` exposes `nvf://`; `ResticFile` exposes `rsf://` for off-filesystem snapshots. Areas include FILES, home, lib and Application. | The space tier and project state gate file mutation and start under `assert_protected_work_allowed`; direct export surfaces refuse at Controlled. `snapshot_home=false` excludes `home/<uid>` from product backup by default. | Application scratch is not this plane. Deleting a file does not delete snapshots or backups. Personal-area snapshot coverage is deployment opt-in. | Current (Partial coverage) | `app/core/instance.py:172-190,876-1130`; `app/core/fs/urifile.py:1-80`; `app/core/fs/resticfile.py:1-80` |
-| **Tables** | Snowflake database and schema cloned per snapshot (zero-copy); `Table` and `Column` metadata mirror; `Query` and `QueryCloudResult` for query jobs and unload. External tables are flagged `is_external`. | The snapshot clone is part of `create_snapshot` when `has_tables`; table metadata is rescanned against Snowflake; query execution is instance- and space-role-gated. | Snowflake is an external SaaS control plane: encryption, key custody and retention are provider-side and outside the application's evidence. External tables are a customer-owned copy path. | Current; custody partial | `app/core/snapshot.py:1100-1135,4470-4540,4556-4660`; `app/model/table.py:1-60`; `app/model/query.py:1-100` |
-| **Bulk storage** | AFS: Azure Files, Ceph RGW S3 mounted through FUSE, or CephFS-EC; `AzureFileStorage`, `AFS_RP_Link` and `AFSMount` (`read_only`). Tenant clusters use a per-credential `csi-s3` StorageClass with `Retain`. | Mounts are space- and application-scoped; `force_read_only` and `read_only` exist; tenant S3 credentials are per cluster and validated. | Bulk storage is not automatically part of a project snapshot; close-out records its disposition separately. A read-only mount is a mount property, not a content-approval record. | Current | `app/model/large_file_storage.py:1-335`; `app/core/tenant_cluster_lfs.py:1-120`; `app/core/tenant_cluster_s3.py:1-120` |
-| **Snapshots** | `Snapshot` row plus a Ceph subvolume snapshot and/or a Snowflake table clone; `snapshot_type` is DEVELOPMENT, DETAILED, QUICK, AUTO, ARCHIVE or RESTED. TUS can upload a snapshot. | Snapshot creation is allowed at both tiers and is not a cross-space transfer. Product backup and restore exclude personal home by default. | A snapshot is an internal copy; it is not an import, a publication or a read-only dataset mount. Snapshot download and distribution surfaces are refused at Controlled by the export gate. | Current | `app/model/snapshot.py:1-110`; `app/core/instance.py:1100-1135`; `app/core/snapshot.py:725-780,2220-2280`; `app/core/export_surfaces.v1.json` |
-| **Backups** | Restic repositories per instance; Azure Blob (`AZURE_WE_BACKUP`, `AZURE_WE_RESTING`) or S3 (`S3_BACKUP`, `S3_RESTING`). S3 targets use a per-organisation Restic encryption Secret; Azure targets use the deployment's connection-string credentials and carry no per-repository secret. | Restic migration status blocks delete, snapshot and start while `MIGRATING`; backup and restore run as Celery or Kubernetes work. Application database backup retention is stated as 30 days. | Provider-side copies and restic retention determine the real residual window. The per-organisation key is platform-held; there is no customer-managed key option. | Current; custody partial | `app/model/restic_backup_storage.py:1-80`; `app/core/restic.py:40-100,589-690`; `flask_default_variables.yaml:631-633` |
-| **Staging** | TUS staging volume (`/tus-staging`, never the backend's broad CephFS tree); `JOB_OUTPUT_STAGING_ROOT` for immutable `0444` copies that the Job never mounts; `JOB_LOG_STAGING_ROOT` for approved log ranges; airlock content and manifests. | The TUS receiver authorises each request against the backend; job output settlement hashes and copies bytes, then seals a manifest; the Job's writable view excludes the staging root. | The output manifest is the requester's selected set, not a census of the staging area (`coverage_basis=owner_approved_subset`); an unselected staged file is neither manifested nor released. No purge job exists for airlock or import rows. | Current; retention gap | `tus_isolation.py:1-40`; `app/core/runs/job_outputs.py:1-70`; `app/core/runs/job_logs.py:1-60` |
-| **Logs** | Session stdout and stderr go to the cluster log pipeline (Fluent Bit and OpenSearch; queried through `GET /sessions/<id>/container/<name>/logs`). Job logs are collected into `job_log_segment` on a PVC with a 30-day default and materialised only for approved ranges. | Session logs are readable by the starter, or by project members for a shared session. Job logs have `live_process`, `airlock_only`, `none` or `not_member` access and require a `job_log` airlock decision for export. | Session logs can contain sensitive data and their retention is an external log-store setting. Job-log segments are tombstoned after retention. Logs are a close-out plane but not an egress-controlled plane for session output. | Current (Partial) | `app/core/session.py:185-280,409-430`; `app/core/runs/job_logs.py:1-60,876-940` |
-| **External store** | Tenant-cluster S3 credentials and `csi-s3` volumes; Snowflake external tables and stages; a customer S3 audit-export destination; airlock delivery to a declared recipient. Controlled sessions' default network policy still permits internet egress. | The `external_store` disposition must name the external copy unless it is `not_present`. Cross-space transfer into Controlled and copy-out of Controlled are refused before an import or export decision; direct export surfaces refuse at Controlled. | There is no control over what an external recipient or model provider does with delivered bytes, and no revocation of a delivered copy. A session can exfiltrate through the open egress path. | Current (Partial) | `app/model/tre_closeout_disposition.py:18-30`; `charts/nv-apps/templates/network_policy.yaml:1-40`; `app/core/export_gate.py:1-20,63-150` |
+| Plane | Implementation | Controls and lifecycle |
+| :--- | :--- | :--- |
+| **Instance files** | A CephFS subvolume per instance, mounted as the instance volume. Areas include FILES, home, lib, Application and job output areas. Off-filesystem snapshot files are addressed as `rsf://`; instance files as `nvf://`. | The level and the project state gate every write and start. Direct export surfaces are refused above Open. Personal areas (home folders) are not captured in snapshots. Working-file uploads land here as project files; at Controlled, reading them needs an instance role and a data-use grant. |
+| **Tables** | A Snowflake database and schema per space (Snowflake is the Nuvolos-hosted default table store), cloned zero-copy per snapshot, with table and column metadata mirrored in the platform. | Snapshots clone the tables and rescan metadata. Query execution passes the project-state gate and needs an instance role or `BATCH_RESEARCHER`, and, at Controlled and above, the person's data-use grant for the dataset. Provider-side encryption, custody and retention are recorded in the key-custody map. External tables are listed in the `external_store` disposition. |
+| **Bulk storage** | Azure Files, Ceph RGW S3 through FUSE, or CephFS-EC, mounted by the platform's storage drivers in a system namespace; workload containers are never privileged. Tenant clusters use a per-credential S3 StorageClass with `Retain`. | Mounts are space- and application-scoped and can be read-only. At Controlled and above, a mount that exposes project data opens only for a workload whose user holds an instance role or `BATCH_RESEARCHER`, and a data-use grant. Tenant S3 credentials are per cluster, scoped to their use and validated. Close-out records the bulk-storage disposition separately from snapshots. |
+| **Snapshots** | A snapshot record with a Ceph subvolume snapshot and, when the space has tables, a Snowflake clone. Snapshots come in several types for different uses. | Snapshots are internal copies inside the project. Snapshot download and distribution surfaces are refused above Open; a snapshot leaves only through an airlock. |
+| **Backups** | Restic repositories per instance on Azure Blob or S3, each encrypted with a key held in the deployment's key service: a per-organisation key, or a per-project key at Enhanced (Azure Key Vault on Nuvolos-hosted deployments). | Restic migration status blocks delete, snapshot and start while a migration runs. Backups expire on the tenant's retention schedule, and expiry is recorded. |
+| **Staging** | TUS upload staging; per-request import quarantine; output staged for airlock requests; approved job-log ranges; airlock content and manifests. | Every staging write is authorised by the backend. Output reaches staging only when a person or agent stages it for a request. A coverage report lists everything staged for a request, so review always shows what was and was not selected. Per-request import quarantine is purged when its import request reaches a terminal state (§11.6); other staging rows and bytes are purged on retention. |
+| **Logs** | Session stdout and stderr in the cluster log pipeline (Fluent Bit and OpenSearch), one index per tenant. Job logs in segments on a dedicated volume. | Session log content is visible only inside the running session, with a data-use grant; outside it, people see platform status lines only (start, stop, exit state, size). Platform operators reach log content only through break-glass or the privileged-access register (§7.4), and at Enhanced the `BREAK_GLASS_REVIEWER` approves that access before it starts, except under the emergency exception (§7.4). At Controlled and above, job process output leaves only through the `job_log` airlock; platform status lines are always visible to job members, meaning project members who hold the instance role for the job and, at Locked and above, the space's `BATCH_RESEARCHER` holders. Log retention follows the tenant schedule in both stores. |
+| **External store** | Tenant S3 credentials and volumes; Snowflake external tables and stages; the tenant audit-export destination; airlock deliveries to named recipients. | The disposition names every external copy unless the row is `not_present`. A space-to-space transfer goes through the output airlock of the source space, and its recipient is the destination's import quarantine (§7.5). Every egress-ledger entry takes the same approvals (§7.1). |
 
 ### 5.1 Mapping the wider data-plane vocabulary
 
-[01_start_here.md](01_start_here.md) names instance files, tables, bulk storage, customer-owned storage, snapshots, backups, compute-side scratch, logs, staging and AI artefacts. Those are places data can sit, not ten disposition rows. The mapping is:
+[01_start_here.md](01_start_here.md) names instance files, tables, bulk
+storage, customer-owned storage, snapshots, backups, compute-side scratch,
+logs, staging and AI artefacts. These are places data can sit; the eight
+planes are how close-out accounts for them.
 
 | Named surface | Close-out row | Why |
 | :--- | :--- | :--- |
-| Customer-owned storage | `external_store` | The external copy is named in the row unless the disposition is `not_present`. |
-| Compute-side scratch | None | `emptyDir` inside a session or Job has no persistent identity. Session scratch dies with the pod; Job scratch is separate from the immutable output staging root. It is not recoverable and not evidenced, so it must not be implied to be covered by a plane row. |
-| AI artefacts | `instance_files`, `logs` or `staging` | A model, weights, notebook output, prompt or response is a file in an instance area, a Job output, or a log. There is no AI artefact store, catalogue or policy engine at this pin. |
-
-Only the eight close-out planes have disposition rows. "Each plane is covered or refused" is a statement about those eight rows plus the gates around them, not a count of ten.
+| Customer-owned storage | `external_store` | The external copy is named in the row. |
+| Compute-side scratch | None | Scratch is an `emptyDir` inside a session or Job pod. Scratch is node-local and is removed with the pod, so there is nothing to dispose of. |
+| AI artefacts | `instance_files`, `logs`, `staging`, `external_store` | Models, weights, notebook output, prompts and responses live as files, Job outputs or logs. Model-gateway prompt and response records live in `logs`. Their content needs a data-use grant (§5.4). Calls to an outside provider are listed in `external_store`. |
 
 ### 5.2 Key custody
 
-Current custody is mixed and must not be described as per-plane encryption:
+Each deployment publishes an in-product key-custody map that names, for every
+data plane and storage type, the key holder, who can read the key, the subprocessor, the
+region, the rotation and the date custody was last verified. A subprocessor register lists
+every third party that stores or processes tenant data. Key, identity and
+table-store custody are set per deployment by the deployment agreement. Azure
+Key Vault, Auth0 and Snowflake are the defaults for Nuvolos-hosted deployments.
+Custody works as follows:
 
-- Selected token and secret columns use application-level AES-GCM (`app/core/encrypted_columns.py:1-45`).
-- S3 restic repositories use a per-organisation encryption Secret in Kubernetes; Azure backup targets use the deployment's connection-string credentials.
-- Audit exports are GPG-encrypted for the configured recipients.
-- Underlying Ceph, S3 and Azure storage encryption is a deployment claim, not source evidence. There is no in-product per-plane encryption control or customer-managed key control. `master_encryption` is `target_model` in `tre.deployment-limits/v1` (`app/core/tre/deployment_limits.py:52-155`).
+- Keys and platform credentials live in the deployment's key service (Azure
+  Key Vault on Nuvolos-hosted deployments) and are reached by workload
+  identity. No long-lived platform key is stored in a cluster. Per-run Secrets,
+  image-pull secrets and tenant storage credentials are scoped to their use.
+  A compromised cluster can use workload identity until it is revoked.
+- Secret and token columns are encrypted in the application with AES-GCM,
+  under a key held in the deployment's key service.
+- Restic repositories use a per-organisation key on every backup target, except at Enhanced, where each project's backup repositories use a per-project key. Both are held in the deployment's key service.
+- Audit exports are GPG-encrypted to the tenant's recipients.
+- Storage-level encryption for Ceph, S3, Azure and Snowflake is recorded per
+  class in the evidence record.
+- At Enhanced, per-plane documented custody. Keys are separate where the class
+  evidence shows it. The tenant may supply customer-managed keys where they
+  cover the whole in-scope storage set.
 
 ### 5.3 Retention
 
-Retention is a set of separate statements, not one project setting:
+Retention is set per class of record and enforced by scheduled purges. Other
+retention is set per deployment.
 
-- Audit rows are append-only and indefinite unless `AUDIT_RETENTION_DAYS_BY_CLASS` states a period; a stated period is not enforced by a prune job (`app/core/tre/retention.py:1-140`; `flask_default_variables.yaml:630-633`).
-- The application database backup is 30 days by default.
-- Job-log segments default to 30 days; TUS staging is retained for 24 hours by default for completed batches.
-- There is no purge job for airlock requests, decision events, reports, door links or import rows. The 30-day airlock long-stop moves a request to `expired`; it does not delete rows.
-- The tenant `data_retention_period` field has no reader.
-- Session-log retention belongs to the external OpenSearch deployment, not to this application.
+- The tenant's data retention period drives the default for data planes, logs
+  and backups. Backup expiry is recorded as evidence.
+- Audit rows stay hot in PostgreSQL for 90 days. They then move to a
+  write-once, encrypted archive. The monthly partition is dropped only after
+  the archived copy is verified against the recorded chain head, and each drop
+  is recorded with that head. Audit retention is 1, 3 or 7 years by class, with
+  a 1-year minimum. The periods by class, counted from the event date, are: 1 year for
+  authentication, clipboard and transfer attempts, and pauses; 3 years for
+  access-control changes, data access and egress, invitations and requests,
+  refusals and failures, and agent and machine actions; 7 years for decisions,
+  governance assignments, agreement changes, level and enforcement changes,
+  break-glass and privileged access, and deletion and close-out. A tenant may
+  extend any period. Audit records cannot be edited or deleted through the
+  product; the only deletion is the verified partition drop.
+- Airlock requests, decision events, reports, delivery links and import records
+  are kept at least as long as their audit rows, so every receipt stays
+  reproducible, then purged by the reaper. An undecided output request reaches
+  `expired` at its 30-day long-stop (§11.6).
+- Job-log segments default to 30 days. Completed TUS staging batches default
+  to 24 hours.
+- Session logs are kept for 14 days by default; the tenant can change this. A
+  preservation hold keeps them while it lasts (§5.5).
+
+### 5.4 Control-plane records
+
+Some records about data live in the control plane rather than in a project's
+planes. Each has a stated home, readers and retention:
+
+| Record | Where it lives | Who reads it | Retention |
+| :--- | :--- | :--- | :--- |
+| Platform database and its backups: manifests with file names, airlock and import records, audit rows | PostgreSQL in the parent deployment (or the dedicated deployment at Enhanced), with encrypted backups | Through the product's own access rules only | Per record class (§5.3); backups on the platform schedule, recorded in the class evidence |
+| Redis persistence | Encrypted volumes in the parent deployment | Platform services only | Caches, leases and counters; no file content; short-lived |
+| Central log store | OpenSearch in `nv-logging`, one index per tenant | Log content as in §5, with a data-use grant; platform operators only through the privileged-access register (§7.4) | Session logs 14 days by default, adjustable by the tenant, and held under a preservation hold (§5.5); platform logs on the platform schedule |
+| Model-gateway records: call metadata, prompts and responses | The project's `logs` plane | Content: holders of a data-use grant. Auditors and owners without a grant see metadata only | Tenant schedule |
+| Audit archive: audit rows after their 90 days in PostgreSQL, with airlock and import records | A write-once, encrypted archive | Through the product's own access rules only; platform operators only through break-glass, for reading and repair | 1, 3 or 7 years by event class, minimum 1 year; a tenant may extend |
+
+### 5.5 Freeze and preservation hold
+
+A suspended project is frozen. No protected action starts. Running sessions,
+runs and jobs are stopped. The output long-stop, release window, re-issue window and import expiry pause, the link ceiling stays fixed, and an output whose ceiling passed while the project was suspended needs a new request. The long-stop does not pause for platform faults. A preservation hold keeps
+logs, home folders and records. No cleanup or deletion runs while the hold
+lasts, including the home-folder cleanup on revocation, which never applies to a shared-mode home folder. Suspension triggers and
+the close-out sequence are in 06 §7. A budget stop never suspends a project. A protective freeze is a shorter, platform-applied suspension, set under §7.4: it stops running work, revokes live links and applies the preservation hold, lasts 24 hours unless the tenant declares an incident, and lifts without a resume decision (06 §7.3).
 
 ## 6. Compute and placement
 
-A **session** is one running application: a Deployment, a Service and an optional NetworkPolicy in `nv-apps` or a tenant `nv-apps`. An `ApplicationSession` row records start, stop, node pool, NCU, worker node and stop reason (`app/model/application.py:227-390`; `app/core/spawner.py:1371-1520,1950-2010`).
+A **session** is one running application: a Deployment, a Service and a
+NetworkPolicy in `nv-apps` on the parent or a tenant. An application-session
+record holds start, stop, node pool, size, worker node and stop reason.
 
-A **run** is the governed agent or automation record. `/v1/runs` uses five gates: pause, matrix, tier, cap and placement (`app/core/runs/service.py:92`). `K8S_JOB` mints a `batch/v1` Job, and the run contract spans seven tables (`app/model/run.py:31-436`; `app/core/runs/executors.py:757-1035`).
+A **run** is the governed record for agent and automation work. `/v1/runs` applies the same submit checks as jobs except the pool check, because
+runs do not draw on a `COMPUTE_JOB` pool: pause, matrix, level, project state,
+placement and cap. Runs use
+a single terminal writer, leases, a stuck-run sweep and a dispatch-intent
+fence, so each attempt ends exactly once. Agent runs act under the sponsor's
+data-use grants and stop when those lapse.
 
-A **compute job** is the same run record with a job contract and six gates: pause, matrix, tier, pool, placement and cap (`app/core/runs/job_service.py:1-80`). It is served by `/v1/jobs` for agents and `/orgs/<oid>/jobs` for humans, with pool inventory at `/resource_pools/<rpid>/jobs` (`app/controller/api/jobs_v1.py:1-208`; `app/controller/jobs_controller.py:1-386`).
+A **compute job** is a run with a job contract and the `K8S_JOB` executor.
+Humans submit at `/orgs/<oid>/jobs`; agents at `/v1/jobs`; pool managers read
+inventory at `/resource_pools/<rpid>/jobs`. `/v1/runs` sends job-shaped work
+to `/v1/jobs`.
 
 ### 6.1 Cluster classes
 
-Cluster classes are frozen in `app/core/tre/roster.py:24-45` and are the unit of infrastructure evidence. The committed roster has six roster entries across four cluster classes:
+Cluster classes are the unit of infrastructure evidence. Each class has
+production and staging entries with their own evidence.
 
-| Class id | Cluster class | Environment | Position in this tree |
-| :--- | :--- | :--- | :--- |
-| `C1_serverscom_parent_prod` | `serverscom_parent` | production | The deployment baseline names cluster class `serverscom_parent`; this is its production roster entry (`app/core/tre/placement/control-baseline.json:1-9`). |
-| `C2_serverscom_parent_staging` | `serverscom_parent` | staging | Roster entry. |
-| `C3_azure_vmss_burst_staging` | `azure_vmss_burst` | staging | Roster entry. |
-| `C3_azure_vmss_burst_prod` | `azure_vmss_burst` | production | Roster entry; burst capacity is periodic. |
-| `C4_kamaji_tenant_sim` | `kamaji_tenant` | sim_tenant | The only tenant-class entry. Bootstrap is external. |
-| `C5_azure_aks` | `azure_aks` | unknown | The escalation notes the installer AKS context is absent. |
+| Cluster class | Role |
+| :--- | :--- |
+| `serverscom_parent` | The shared parent cluster: control plane, sessions and jobs at the shared levels. |
+| `azure_vmss_burst` | Burst capacity attached to the parent for sessions and jobs. |
+| `kamaji_tenant` | Tenant clusters with their own Kubernetes control plane, sharing the parent's Nuvolos API, database and audit store. Gives a tenant separate compute at any level up to Locked. |
+| `azure_aks` | Managed Kubernetes for deployments that run in a customer's Azure estate. |
 
-There is **no production dedicated-tenant roster class**. A dedicated tenant cluster can be provisioned, but the verdict page cannot show signed production-tenant evidence until a production `kamaji_tenant` class is added and proven (`app/core/tre/roster.py:24-45`; `app/core/tre/egress_verdicts.json`).
+Open, Controlled and Locked run on any class whose evidence covers the
+level; Locked adds isolated storage. Enhanced runs only on a **dedicated
+deployment**: a complete, separate Nuvolos installation with its own cluster,
+API, database and audit store, and its own evidence.
 
 ### 6.2 Node pools and placement
 
-`NodePool` is account-owned, optionally tenant-linked (`tcid`), with region, cloud, architecture, limits and a `short_id` (`app/model/node_pool.py:39-140`). Space placement resolves the nearest ACCOUNT pool's tenant cluster and allowed pools (`app/core/space_placement.py:31-58`). Visibility and overrides are enforced at start and in the size list (`app/core/node_pool_visibility.py`; `app/core/resource_pool_hierarchy.py`). A per-subtree node-pool disable is enforced at start and in the size list.
+A node pool is owned by an account, optionally linked to a tenant cluster,
+and has a region, cloud, architecture, limits and a short id. Space placement
+resolves the nearest account pool's tenant cluster and allowed node pools.
+Visibility, overrides and per-subtree disables apply both at start and in the
+size list, so a person never sees a size they cannot start. GPU pools are
+approved per space.
 
-A caller cannot name a cluster class for a job. The target is resolved and frozen server-side: the `COMPUTE_JOB` pool, node pool, pricing and placement verdict (`app/core/runs/job_target.py:1-80`). A tenant-class run without `tenant_tcid` or a namespace fails `run_tenant_unresolved` before any Secret or Job (`app/core/runs/dispatch.py:163-175`).
+For jobs, the caller never names a cluster class. The platform resolves and
+freezes the target at submit: the `COMPUTE_JOB` pool, the node pool, the
+pricing and the placement verdict. A tenant-class job without a resolved
+tenant cluster is refused before any Secret or Job exists.
 
-### 6.3 The job lane: shipped, gated and blocked
+### 6.3 The job lane
 
-The accurate label is **Current (gated)** for submit and mint, not "planned". The job lane exists in code and tests. `COMPUTE_JOBS_ENABLED` defaults to `false` and gates submit/mint only; reads, cancel, receipts, logs and pool inventory remain live (`app/core/runs/job_service.py:834-840`; `flask_default_variables.yaml:745`). The deployment profile reports `batch_mode = not_in_release` (`app/core/tre/deployment_limits.py:116-124`).
+The job lane runs batch work under the same governance as everything else in
+the project.
 
-Shipped pieces:
+**Submit.** A job passes seven submit checks in order: pause, matrix,
+level, project state, pool, placement and cap. The spec names the image, the command, the
+mounts, the secrets, the resources (CPU, memory, GPU), the topology
+(single node, multinode or array), a wall time and a credit budget. The
+platform records the project, the issuing instance, the submitter, the
+resource pool and the frozen target. Command runs need a data-use grant.
 
-- Job spec validation, mounts, secrets, target freezing, budget estimate and the six gates (`app/core/runs/job_spec.py`, `app/core/runs/job_mounts.py`, `app/core/runs/job_secrets.py`, `job_target.py`, `app/core/runs/job_service.py`).
-- A `batch/v1` Job builder with one job identity for both tiers, a restricted profile, non-root and read-only root filesystem, no service-account token, GPU allow-set, deadlines and NetworkPolicy (`app/core/spawners/restricted_job.py:1518-2472`; `charts/nv-apps/templates/job_profile.yaml`).
-- A pool-cap queue: an over-cap submit stays `MINTED` with no dispatch intent; a bounded post-commit drain releases it. Slots are 1 per single-node job, `topology.nodes` for multinode and `topology.parallelism` for arrays (`app/core/runs/job_queue.py:1-120`).
-- Terminal output settlement into an immutable staging root, a `tre.output-manifest` and an auto-opened `job_output` airlock; job-log collection with secret scanning and an approved-range `job_log` airlock (`app/core/runs/job_outputs.py:1-70`; `app/core/runs/job_logs.py:1-60`).
-- Airlock kinds `job_output`, `job_log`, `job_input` and `secret_request` (`app/core/airlock/kinds.py:1-115`).
+**Inputs.** At Open and Controlled, the submitter selects inputs from the
+current state or from a snapshot, and the platform snapshots the selection so
+the job's inputs are always reproducible. At Locked and Enhanced, the job
+input is a `job_input` airlock request. Code and inputs travel in that request
+through a per-request quarantine and the job-input checks, and the researcher
+has no other way to bring code in. One assigned `job_input` checker who is not
+the requester, sponsor or runner approves a byte-for-byte copy of the selection
+and the image digest, and any change invalidates the approval.
 
-What blocks it in practice:
+**Secrets.** A job secret needs a live approval bound to the job before
+submit, from an assigned `secret` checker who is never the secret's creator, last editor or the job runner. At Open and Controlled the checker approves the secret before submit. At Controlled, the secret's destination must be in the project's egress ledger. At Locked and
+above the approval runs through the `secret_request` airlock, and the destination must be an internal platform service.
 
-1. The feature switch is off and gates submit/mint. Enabling it requires job output and log PVCs and roots, and every tenant's `jobs_ready` proof (`charts/nv-backend/values.yaml:197-233`).
-2. The committed egress and profile snapshot has every class and control cell `OPEN`, `claim_status=pending_signoff` and no signoffs (`app/core/tre/egress_verdicts.json`, generated 2026-11-02). Agent placement needs a `PROVEN` class **and** agent eligibility **and** a decided, fresh placement record covering the run and class (`app/core/tre/egress.py:252-260,640-665`; `app/core/runs/placement.py:288-308,510-565`). The committed pilot is `blocked` with `track_record.status=undecided`, and the `placement_record` module is absent from this tree, so `_decided_record` refuses `placement_undecided` even for a `PROVEN` class (`app/core/tre/readiness/pilot.json`).
-3. A tenant without the per-tenant `jobs_ready` proof refuses `job_tenant_not_ready` before mint (`app/core/runs/tenant_ready.py:41-75`).
-4. Job submission does not call `assert_protected_work_allowed`. When jobs are enabled, a suspended or closed project can still submit a job; the six gates check pause, matrix, tier, pool, placement and cap, but not project state (`app/core/runs/job_service.py:85,828-926`; contrast `app/core/runs/service.py:1386,1422`).
+**Execution.** The `K8S_JOB` executor creates a per-run Secret and a
+`batch/v1` Job on the resolved cluster with the job profile: the
+`nuvolos-job-runner` service account, non-root, read-only root filesystem, no
+service-account token, no host namespaces, the GPU allow-set, deadlines,
+zero backoff and the level's NetworkPolicy. At Locked and above, only
+approved, pinned images run. One container runs per pod;
+multinode jobs are homogeneous. A retry is a new run linked to the first, and
+it resumes from checkpoints only under the same approved input and image digest.
 
-`K8S_JOB` itself is shipped for `/v1/runs` independently of the batch flag. When `COMPUTE_JOBS_ENABLED` is true, `/v1/runs` refuses the legacy `K8S_JOB` executor with `run_executor_use_jobs_api`, and callers must use `/v1/jobs` (`app/core/runs/service.py:1395-1405`). A controlled human session does not need a `PROVEN` egress class because admission checks storage, network, admission and the profile, not egress. A controlled **agent job** does.
+**Limits.** The wall time ends a job that runs too long. Budgets are hard
+caps: the informer meters credit burn against the job's budget, and a job
+that reaches its budget stops. Job chains carry a shared budget.
 
-### 6.4 Queue mode and capacity limits
+**Observation.** The run record shows image digest, mounts, tenant, node and
+topology, start and stop, and platform status lines (start, stop, exit state and size). Informer events, direct Job reads and the reconcile sweep keep
+the record current. The disclosure report (below) is a field of the run record.
+At Locked and Enhanced, output files appear under platform-assigned anonymised
+names until release when the space's output-name anonymisation flag is on. The data
+owner sets the flag per space; it is on by default at Locked and Enhanced.
+Sizes, exit state and check outcomes stay visible and are listed as residual
+channels (§7.5).
 
-`Kueue` is an optional external queue mode. `JOB_POOL_QUEUE_MODE` may return `cap`, `kueue` or `fallback` per pool; `kueue` bypasses the database slot hold. No Kueue controller, LocalQueue, ClusterQueue or workload object is shipped in `app/`, `charts/` or `go-informer/`; only the mode strings and tests exist. The default is `cap`. The database queue is phase-one admission, not a scheduler with preemption or borrowing (`app/core/runs/job_queue.py:1-120`).
+**Checkpoints.** A running job may write checkpoints to its checkpoint area
+inside the project. Checkpoints are never published: they are not copied to
+the output area, they cannot be staged for release, and they are removed with
+the run under the project's retention. A rerun or retry resumes from them only
+under the same approved input and image digest.
 
-`COMPUTE_JOB` per-pool mapping is the only job enablement and is deliberately absent from the organisation default allocation (`app/model/resource_pool.py:20-60`). `JOB_POOL_CONCURRENCY_CAP` is a deployment-wide slot cap. GPU use is constrained by `JOB_GPU_ALLOW_SET` and job admission; the session path uses node pools and account/space switches.
+**Outputs and logs.** At the terminal state, the platform copies the job's
+declared outputs into the job's output area: an immutable, hashed copy inside
+the project that the job never mounts again. Nothing in the output area
+leaves the project or becomes a release candidate on its own. At Controlled, a person can
+**promote** selected outputs into the project's files, where they stay inside
+the project. At Locked and Enhanced, `BATCH_RESEARCHER` promotes outputs by
+name into project files, without reading them. Where the output-name flag is on, the name is the platform-assigned anonymised name. At Controlled and above, sending output out of the project is a
+separate step: a person or agent stages a selection and submits a
+`job_output` request, which follows the output airlock (§9.1). At Open,
+outputs are ordinary project files. Log collection scans process output for
+secrets and stores it in segments; at Controlled and above, a person or agent
+requests the ranges to export through a `job_log` request. At Locked and above, process output reaches the researcher only through a `job_log` request; dry runs on synthetic data, with full logs, run at Open or Controlled (§8). A job stopped by its
+budget or wall time also reaches a terminal state, and the declared outputs it
+has written are copied the same way. Spend is settled
+and the per-run Secret is removed.
+
+**Disclosure report.** Each job writes a disclosure report, a field of its run record: per output, a pass
+or fail for each required check, without content. Outputs are keyed by their platform-assigned names where the output-name flag is on. At Locked and Enhanced, check outcomes reach the researcher before release and are listed as a residual channel (§7.5). The researcher can read it.
+
+### 6.4 Queueing and capacity
+
+Every `COMPUTE_JOB` pool runs in one of two queue modes:
+
+- **Cap mode** admits up to the pool's slot cap. An over-cap submit waits as
+  `MINTED` with no dispatch intent, and a bounded drain releases it when a
+  slot frees. A single-node job takes one slot, a multinode job one per node,
+  and an array one per parallel task.
+- **Kueue mode** hands admission to Kueue, with a LocalQueue per pool and
+  ClusterQueues per node-pool family, so pools can borrow idle capacity and
+  higher-priority work can preempt.
+
+`JOB_POOL_CONCURRENCY_CAP` sets a deployment-wide ceiling in both modes.
+`COMPUTE_JOB` pool mapping is a deliberate per-project grant and is never part
+of an organisation's default allocation.
 
 ## 7. Identity, authentication, ingress and network
 
-| Layer | Mechanism | Status | Limit | Anchor |
+| Layer | Mechanism | Property |
+| :--- | :--- | :--- |
+| Human identity | OIDC JWT from the deployment's identity provider (Auth0 on Nuvolos-hosted deployments), RS256, cached JWKS | Sign-in events are ingested from the identity provider into the audit trail. At Controlled and above, multi-factor authentication is required: the identity provider enforces it and the platform checks it on every sign-in. A federated sign-in that carries no MFA assertion is stepped up to platform MFA or refused. A platform operator can act as a person only through break-glass, which is read and repair only. The kernel refuses every decide, approve, release, grant, checker-assignment and receipt-read action from a platform operator, including while impersonating. Guests outside the tenant sign in through federation with their own organisation's identity provider, or through an invited account with MFA, and are marked as guests wherever they appear (06 §3). System flows that act for a person, such as scheduled jobs, run as recorded system principals. |
+| Human API keys | Hashed at rest, 60-second read-through cache; at Controlled and above, refused unless minted from an MFA sign-in, with a 12-hour maximum (§11.6) | Revocation takes effect within the cache bound. |
+| Agent keys | Principal-bound, `agt-` prefix, SHA-256 at rest, 30-day maximum lifetime at Open and 12 hours at Controlled (minted from the sponsor's MFA sign-in and renewed through workload identity), sponsor and scope validated, database authoritative | Revocation takes effect within 60 seconds. |
+| Break-glass | A platform operator requests; a different person approves; one target connection, one tenant; ticket, expiry, notice to the tenant's `BREAK_GLASS_REVIEWER` (or its organisation managers when none is nominated) and audit. At Enhanced the `BREAK_GLASS_REVIEWER`'s approval comes before access, except under the emergency exception (§7.4); at Locked the tenant may opt in to the same approval | Read and repair only; no decision power. The platform operator acts as the target for the ticket's duration, for the window in §11.6. At every level the `BREAK_GLASS_REVIEWER` can end a live grant. Every action is recorded; a tenant contest opens an incident review. |
+| Proxy session | Versioned AES-256-GCM `nv_proxy` cookie, HKDF-derived key, 12-hour default lifetime | The cookie delivers a session; it never grants access. No session or access token appears in a URL. A delivery link is a single-use capability URL, hashed at rest and redacted from logs. |
+| Ingress | Envoy Gateway HTTPRoute, Coraza WAF that fails closed, rate limits, a separate TUS route | Edge controls sit in front of route authorisation, never instead of it. Every log point — Envoy, the WAF, ingress and the application — redacts door paths and never records a token. |
+| Tenant ingress | nginx ingress plus Linkerd mTLS, installed by the tenant bootstrapper | TLS and DNS are provisioned per tenant. |
+| Workload profiles | Restricted profile (`nuvolos-agent-runner`, applies at Controlled) and job profile (`nuvolos-job-runner`), each enforced by a ValidatingAdmissionPolicy that denies privileged, root, host-path and unlabelled pods, with optional Cilium denial of cloud metadata endpoints | Admission is the fail-closed control; the NetworkPolicy selectors rely on it. |
+| Workload admission | A ValidatingAdmissionPolicy on `nv-apps` denies privileged containers, host paths and host namespaces for every workload at every level, except during a second-approved, time-boxed admission bypass (§10.3) | Storage is mounted by the platform's storage drivers in a system namespace, never by a privileged workload container. |
+
+### 7.1 Network policy by level
+
+| Level | Session and job egress |
+| :--- | :--- |
+| **Open** | Public internet, except private and cloud-metadata ranges. |
+| **Controlled** | Default deny. DNS, platform APIs, the model gateway and the project's approved destinations only. Each destination is an entry in the project's egress ledger, with a reason and an expiry. Every entry needs the project's data owner and project owner approval, and the information asset owner's conditions or the controller representative's authorisation given by a third person. Three different people approve. The DNS resolver answers only for egress-ledger destinations. Packages and environments are not installed over the network at Controlled; they arrive as images built and checked in Open (§8). Both sit within the organisation's ceiling, which the `ORG_OVERSIGHT` duty holder sets. |
+| **Locked** | Default deny. DNS through an internal-only resolver that refuses and logs external lookups, and a closed list of job-reachable platform APIs, none of which returns free text to the researcher. No internet and no model gateway. |
+| **Enhanced** | As Locked, on a dedicated deployment. |
+
+Ingress to workloads is limited to the ingress controller and Envoy. At
+Controlled, agent runs use the restricted profile, which allows DNS for egress-ledger
+destinations only, the platform API peers, the model gateway and approved destinations. The
+asset-owner or controller-representative leg of egress approval always comes from a third person, neither the data owner nor the project owner.
+
+### 7.2 Session channel verification
+
+A Controlled session starts only on a channel whose server-side controls are
+verified for the cluster class. A channel is verified when the class evidence
+records each of its controls: clipboard copy-out and paste, file transfer,
+download and print. KasmVNC carries these controls in the sidecar. A channel
+without server-side controls is not offered at Controlled. The working-file
+upload lane is a separate control set at Controlled: required checks, one audit
+row per upload and a space policy (§7.5). Tabular files also need a direct-identifier scan and a declared purpose, and are capped at 10 MiB each under every policy. The inline review view of a
+Controlled checker is rendered behind the same sidecar.
+
+At start, the platform checks project state, admission (storage, network
+policy, admission policy and profile), the channel's verified controls, and
+node-pool visibility and pin, in that order, and records the image digest. Any
+failure refuses the start with a typed reason and creates no workload.
+
+### 7.3 Model gateway
+
+At Controlled, every model call from a workload goes through the platform
+model gateway. Each provider a project uses — for example OpenAI, Anthropic,
+OpenRouter or a self-hosted endpoint — is an entry in the project's egress
+ledger. Providers need the project's data owner and project owner approvals,
+and either the information asset owner's conditions or the controller
+representative's authorisation, given by a third person. Three different people approve. Both sit within
+the organisation's ceiling, which the `ORG_OVERSIGHT` duty holder sets. Where the organisation has any space at Controlled or above, that duty is held apart from the organisation manager role (06 §8, invariant 27). External
+model providers are off by default for any project that holds personal data, a recorded project attribute that the controller representative sets at set-up and that defaults to yes until set. The
+gateway forwards only to approved providers. The gateway authenticates the
+calling principal, applies the project's provider and budget policy, injects
+provider credentials so they never enter the workload, and records each call's
+metadata, prompt and response in the project's `logs` plane. The content of
+those records needs a data-use grant; auditors and owners without one see
+metadata only. The records are kept on the tenant's retention schedule. At Locked and Enhanced, workloads have
+no model gateway route.
+
+### 7.4 Privileged access register
+
+Platform operators reach protected data only through break-glass in the
+application or a privileged-access register grant on infrastructure. Inside a tenant, a platform operator performs only the closed list of acts in 06 §5.1, including onboarding bootstrap and recovery of an organisation manager (on the conditions in 06 §9: the deployment-agreement signatory's request is verified through a separate channel, every tenant contact is notified at once, and a 72-hour cooling-off applies, during which the recovered manager holds no authority), each with a named route, a record in the tenant's trail and tenant notice. Break-glass and privileged-access grants both need a ticket, a second approver, an expiry, a record and tenant notice. No person
+holds standing privileged access to any part of the platform. Every privileged
+path is granted on demand for a ticket, approved by a second person, limited in
+time and recorded. The window for each grant is fixed (§11.6); a longer need is
+a new request with a new second approval. At Enhanced, a grant that reaches
+tenant data needs the `BREAK_GLASS_REVIEWER`'s approval before access, except under the emergency exception described below. At Locked the tenant may opt
+in to the same approval. The `BREAK_GLASS_REVIEWER` takes no decision about
+projects or data. At every level it can end a live grant. When a grant reaches
+a tenant's data or the infrastructure that holds it, the tenant is notified and
+the grant appears in its trail, exactly as for break-glass. A platform operator's countersign of another platform operator's request is an operations-plane act. It never replaces the tenant's approval: at Enhanced, and at Locked where the tenant has opted in, the `BREAK_GLASS_REVIEWER` approves before access, subject to the emergency exception described below.
+
+**Protective freeze.** A platform operator can apply a protective freeze, which is an act on the 06 §5.1 closed list, with a second platform approver. It stops running work, revokes live links and applies the preservation hold. The tenant is notified at once. It expires after 24 hours unless the tenant declares an incident. It gives no decision power and no data access. While it lasts, the project is suspended and frozen as in §5.5.
+
+**Emergency exception.** Where a grant needs the `BREAK_GLASS_REVIEWER`'s approval before access at Enhanced, a platform operator may act first under the recorded emergency exception (06 §6.5). The exception needs two platform approvers. The reviewer is notified at once. The window is 15 minutes, and only named operations are allowed. Each use is reviewed with the tenant within 24 hours. Every use is counted and logged on the verdict page (§10.3). The exception never covers a control bypass.
+
+| Path | Control | Record |
+| :--- | :--- | :--- |
+| Impersonation in the application | Break-glass (§7): read and repair only; one target connection, one tenant, second approver, expiry; `BREAK_GLASS_REVIEWER` approval before access at Enhanced, unless the emergency exception applies | Tenant audit trail; tenant notice |
+| Kubernetes API (parent, tenant clusters, dedicated deployments) | Single sign-on with MFA; short-lived credentials issued per grant; no static human kubeconfigs; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Kubernetes audit log, shipped to the platform trail; tenant notice when the grant covers namespaces or volumes holding its data |
+| Storage (Ceph, object storage, Azure Files) | Administrative credentials held in the deployment's key service (Azure Key Vault on Nuvolos-hosted deployments) and released per grant; no human mount outside a grant; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Storage administration log and platform trail; tenant notice |
+| Database (PostgreSQL) | A per-grant role with expiring credentials; every statement in the session logged; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Database audit log and platform trail; tenant notice when tenant records are in scope |
+| Central log store | Single sign-on; access to a tenant's index needs a grant; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Query log and platform trail; tenant notice |
+| Backups | A separate provider account; restore keys released from the deployment's key service per grant; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Provider activity log and platform trail; tenant notice |
+| Table store administration (Snowflake by default) | Single sign-on; administrative role per grant; at Enhanced, reviewer approval before access where the grant reaches tenant data, unless the emergency exception applies | Snowflake query history and platform trail; tenant notice |
+| Key service (Azure Key Vault on Nuvolos-hosted deployments) | Access policy changes per grant, approved by a second person; at Enhanced, reviewer approval before access where the grant covers keys that protect tenant data, unless the emergency exception applies | Key service access log and platform trail; tenant notice when the grant covers keys that protect its data |
+| Audit partition maintenance | The dedicated maintenance role that drops verified audit partitions (§5.3), granted on demand with a ticket, a second approver and an expiry | Database audit log and platform trail; tenant notice when tenant records are in scope |
+| Operations tools (monitoring, alerting, Flower) | Single sign-on with MFA (§11.5) | Tool access log |
+| CI/CD | No human privileged path; changes reach clusters only through the pipeline (§11.5) | Pipeline log |
+
+### 7.5 Channel register
+
+Every governed route in and out of a project is listed here. Pages 01–04 cite
+this table rather than restating it.
+
+| Route | Direction | Levels | Control | Record |
 | :--- | :--- | :--- | :--- | :--- |
-| Human identity | Auth0/OIDC JWT, RS256 with a JWKS cache; impersonation requires a live sysadmin connection and the break-glass claim path | Current | Sign-in itself is not audited | `app/authentication.py:1-80,580-665`; `app/core/auth0.py` |
-| Human API keys | Basic API key hashed in the database, 60-second read-through cache | Current | Revocation can lag by the cache bound | `app/authentication.py`; `flask_default_variables.yaml:21-23` |
-| Agent keys | Principal-bound, `agt-` prefix, SHA-256 hash at rest, 30-day maximum TTL, sponsor and scope validation, database authoritative | Current | A failed cache eviction can leave a revoked key accepted for up to 60 seconds | `app/core/agent_credentials.py:1-60` |
-| Break-glass | A sysadmin requests and a different sysadmin approves one target connection and one organisation scope (`oid`); the requester and the target cannot approve; ticket, TTL, expiry, notification and audit rows | Partial | Impersonation inherits everything the target can reach; a failed notice is recorded as partial or failed; a contest does not revoke. The code compares the target's complete organisation-membership set to the record's `oid`, so a deployment that equates tenant and organisation must say so | `app/core/break_glass/service.py:413-430,535-577`; `app/core/break_glass/scope.py:70-88`; `app/authentication.py:592-665` |
-| Proxy session | Versioned AES-256-GCM `nv_proxy` cookie, HKDF-derived key, 12-hour default TTL, configurable up to the 3-day module ceiling | Current | The cookie is a delivery credential, not a grant | `app/core/cookie.py:1-95`; `flask_default_variables.yaml:691`; `app/controller/proxy_controller.py:366-375` |
-| Ingress | Envoy Gateway HTTPRoute, Coraza WAF (`failOpen=false`), local rate limit, separate TUS route | Current | WAF and rate limit are edge controls; they do not replace route authorisation | `charts/nv-backend/values.yaml:26-44`; `charts/nv-backend/templates/ingress.yaml` |
-| Tenant ingress | nginx ingress plus Linkerd per the installer | Current per installer | TLS and DNS are external prerequisites | `cluster-component-installer-tre/docs/tenant-cluster-deployment-steps.md` |
-| Baseline egress | `app-allowed-inbound-outbound` allows `0.0.0.0/0` except private and metadata CIDRs; pods can reach the public internet, APIs and DNS | Current; **Controlled sessions are not internet-blocked by default** | There is no per-project destination policy in the code; an egress verdict of `OPEN` describes the evidence, not the absence of a policy object | `charts/nv-apps/templates/network_policy.yaml:1-40`; `app/core/tre/egress_ranges.py:1-34` |
-| Restricted profile | Permissionless service account `nuvolos-agent-runner`; ValidatingAdmissionPolicy denies privileged, root, hostPath, GPU and unsafe pods; restricted egress allows DNS and API peers only; optional Cilium deny of IMDS | Current (gated) | VAP defaults to `deny`; the class must prove the profile before agent placement passes | `charts/nv-apps/templates/restricted_profile.yaml:1-120`; `charts/nv-apps/templates/cilium_restricted_deny.yaml` |
-| Job profile | `nuvolos-job-runner`; VAP requires `nv-profile=job`, `nv-job-tier`, `nv-run-id` and `nv-attempt-id`; no host namespaces; GPU allow-set | Current (gated) with job enablement | The feature switch and class evidence gate it | `charts/nv-apps/templates/job_profile.yaml:1-80` |
-| Clipboard | Per-space KasmVNC ConfigMap in the workload namespace; copy-out block or capped, paste block, limit or allow; refused over-cap transfers are written to audit with direction, size and outcome, never content, while allowed transfers have no producer yet | Partial | KasmVNC only; Guacamole and direct web-IDE channels are browser-owned and uncovered. The clipboard audit is not a complete census | `app/core/spawners/kasmvnc_policy.py:190-202,400-530`; `app/core/clipboard_audit.py:1-25`; `doc/tre/session-channels.md` |
-| File transfer, download and print | No server-side KasmVNC or Guacamole key; a Controlled start requires a deployment attestation per `channel:control` in `SESSION_CHANNEL_CONTROLS_VERIFIED` | Partial | The default is empty and fails closed; attestation is the only control | `app/core/spawners/kasmvnc_policy.py:45-60,502-530`; `flask_default_variables.yaml:100-123` |
+| Import airlock | In | Controlled and above | Per-request quarantine, required checks, custodian decision (a dataset-space data steward may request, never decide), publication of an immutable dataset version; read-only mount after the controller representative agrees access | Import request and audit trail |
+| Working-file upload | In | Controlled only | Required checks: malware scan, and a file-type allow-list of common inspectable working formats (code, text, notebooks, tabular data, images and documents). Anything else is refused and goes through the import airlock. Per-space policy: `block` turns the lane off; `limit` (default) applies the 100 MiB per-file cap; `allow` applies the deployment's maximum file size. Tabular files also need a direct-identifier scan and a declared purpose, and are capped at 10 MiB each under every policy. Datasets must come through the import airlock; on this lane that is the user's obligation, backed by detection, not a block | One audit row per upload |
+| Paste-in | In | Controlled only | Space policy; default `limit` at 1 KiB per paste | One clipboard audit row per attempt |
+| Job input (`job_input`) | In: code and inputs | Locked and above | Per-request quarantine, job-input checks, one assigned checker; byte-for-byte approval | Job-input request and audit trail |
+| Job secret (`secret_request` at Locked and above) | In: credentials | All levels | Assigned `secret` checker; never the creator, last editor or job runner. At Controlled the destination must be in the egress ledger; at Locked and above it must be an internal platform service | Secret request and audit trail |
+| Output airlock and delivery link | Out | Controlled and above | Frozen manifest, coverage report, required checks, data-owner source approval, checker decision, separate release, single-use delivery link | Output request, receipts and audit trail |
+| Job log (`job_log`) | Out | Controlled and above | Secret scan, range and size limits, checker decision | Job-log request and audit trail |
+| Space-to-space transfer | Out of one space, into another | Controlled and above | Output airlock in the source space, including the statistical exception route (§9.1); the recipient is the destination's import quarantine | Both requests |
+| Egress-ledger destination | Network | Controlled | Data owner and project owner approval, plus the information asset owner's conditions or the controller representative's authorisation from a third person, within the organisation's ceiling. There is no lighter class of destination, because outgoing requests can carry data. Software environments are not built over the network at Controlled: they are built and checked in Open and arrive as images (§8, Software environments and dry runs) | Ledger entry and egress records |
+| Model gateway | Network | Controlled | Providers approved as egress-ledger destinations; off by default for projects holding personal data, a project attribute the controller representative sets (default "yes") | Call metadata, prompts and responses in the project's `logs` plane |
 
-### 7.1 The Controlled-start attestation gate
+Residual channels, outside any control:
 
-A Controlled start currently requires all of:
+- screens can be photographed and content retyped;
+- at Controlled, pasted content and uploaded working files enter without the
+  import airlock's custodian decision (their checks are listed above);
+- at Locked and Enhanced, output sizes, exit state and check outcomes reach
+  the researcher before release, and so do output names when the space's
+  output-name anonymisation flag is off;
+- content sent to an approved egress destination or model provider is outside
+  platform control once sent; the destination is approved, but what is sent
+  is not checked;
+- recipients keep the copies delivered to them.
 
-- `KASMVNC_POLICY_VERIFIED_SPIKES` contains all three required tokens: `mount_precedence`, `cut_text_size` and `dlp_schema`; a partial list still refuses;
-- the clipboard channel is covered, or explicitly declared uncovered in `KASMVNC_UNCOVERED_CHANNELS`;
-- the active channel's file-transfer, download and print controls are each attested as `channel:control` in `SESSION_CHANNEL_CONTROLS_VERIFIED`, where channel is `x_kasmvnc`, `guac_web` or `direct_web` and control is `file_transfer`, `download` or `print`; every control for that channel is required.
-
-Unknown tokens raise, and a value of `true` or a partial list still refuses. The defaults are empty, so the start is refused with `kasmvnc_policy_unverified` (`app/core/spawners/kasmvnc_policy.py:78-80,150-187,424-460,502-530`; `flask_default_variables.yaml:90-123`). This is deliberate fail-closed behaviour, not a broken path. A deployment must record these exact attestations before Controlled sessions are available; until then, the code refuses rather than silently shipping an unattested session.
-
-### 7.2 Network truth
-
-The default session NetworkPolicy selects `app: dh-user-container` and, when the restricted profile is enabled, excludes `nv-profile=restricted`; it allows ingress from the ingress controller and Envoy, and egress to the public internet except private and metadata ranges, plus the APIs (`charts/nv-apps/templates/network_policy.yaml:1-40`). The restricted policy is a different object selected by `nv-profile=restricted`; it denies all ingress and allows DNS plus the API peers on ports 80 and 5000 (`charts/nv-apps/templates/network_policy.yaml:1-90`). The restricted selectors are fail-open by themselves; the fail-closed signal is the VAP, whose default is `deny`.
-
-Two consequences follow, and both must appear in any project-level statement:
-
-1. **Controlled does not imply default-deny egress.** The baseline policy permits public egress. An approved-destination list is target-state; no per-project destination policy object exists.
-2. **The network does not mediate AI model calls.** An external model endpoint is ordinary egress. There is no model catalogue, endpoint allowlist, prompt or response store, or AI artefact registry at this pin. Only the ordinary file, airlock and job controls apply.
+Name resolution is not a residual channel: at Locked and Enhanced jobs use an
+internal-only resolver that refuses and logs external lookups, and at
+Controlled the resolver answers only for egress-ledger destinations (§7.1).
+Jobs reach only the platform APIs on the closed list pre-agreed in the
+deployment agreement, none of which returns free text to the researcher.
 
 ## 8. Interactive sessions and sidecars
 
-A Controlled application is not served directly to the user's browser. The session workload runs the application and a named, unprivileged sidecar in the same pod. The application listens only inside the workload; the sidecar is the only server-side control point and the only part of the workload the user reaches through the platform proxy. The spawner creates the Deployment, the Service and, where required, the NetworkPolicy (`app/core/spawner.py:1371-1520,1950-2010`). The `x-sidecar` name is significant in the start path: the sidecar is the only server-side control point (`app/core/spawner.py:518-523`).
+A Controlled application is never served directly to the browser. The session
+pod runs the application and an unprivileged sidecar named `x-sidecar`. The
+application listens only inside the pod; the sidecar is the single control
+point and the only part of the workload reachable through the platform
+proxy. The spawner creates the Deployment, the Service and the NetworkPolicy. No
+container in the pod is privileged; storage is mounted by the platform's
+storage drivers.
 
 Session delivery works in four steps:
 
-1. The application runs in its own container. Applications that cannot run behind a sidecar are not offered at Controlled, unless the deployment records an exception on the verdict page.
-2. A named sidecar renders web applications in an isolated browser and desktop applications in a desktop session. KasmVNC is the covered channel; Guacamole and direct web-IDE iframes are listed as uncovered because the browser owns the clipboard.
-3. The sidecar streams the screen through the ingress and proxy. The proxy cookie is minted by the backend (`app/core/cookie.py:1-95`); the application address is not exposed.
-4. On covered channels, clipboard and transfer attempts are checked against the per-space KasmVNC policy. Refused over-cap transfers are written to the audit trail with direction, size and outcome, never content; allowed transfers have no audit producer yet, so the trail is not a complete census.
+1. The application runs in its own container. Applications that cannot run
+   behind the sidecar are offered at Open only.
+2. The sidecar renders web applications in an isolated browser and desktop
+   applications in a desktop session, delivered over KasmVNC.
+3. The sidecar streams the screen through the ingress and proxy. The backend
+   mints the proxy cookie; the application address is never exposed.
+4. Clipboard copy-out is always blocked, and it is on the never-bypassable list (§10.3). Paste follows the space's policy (a
+   per-space ConfigMap in the workload namespace): `block`, `limit` or `allow`.
+   The default is `limit`, at 1 KiB per paste. `allow` still respects the
+   deployment's byte cap. Every clipboard and transfer attempt, allowed or
+   refused, is recorded with direction, size and outcome, never content.
 
-Stopping a session is a separate path from starting it: user action, operator action, inactivity, budget or close-out calls `stop_app_session`, which updates the `ApplicationSession` row and stops the workload. Revoking an organisation role stops that user's Controlled sessions (`app/core/access_revoke.py:1-119`). Revocation is not instantaneous for every derived grant; see the effective access discussion in [04_for_compliance_and_legal.md](04_for_compliance_and_legal.md).
+A session stops on user action, platform operator action, inactivity, budget,
+revocation, suspension or close-out. Inactivity stops a session at the
+inactivity interval in §11.6. Stopping updates the session record and removes the
+workload.
 
-Session stdout and stderr go to the cluster log pipeline and are queryable through the session log route. The starter can read them; for a shared session, project members can. Session logs may contain sensitive data, retention is an external log-store setting, and logs are not the audit trail (`app/core/session.py:185-280,409-430`).
+**Software environments and dry runs.** At Controlled and above, nobody
+builds a software environment interactively over the network. An environment
+is built and tested in an Open space, then enters the TRE space as an image
+through the software and image route: at Controlled the image manager's
+security decision and the project-side approval admit it (06 §6.4). Code is
+debugged the same way: dry runs on synthetic data, with full logs, run at Open
+or Controlled. Locked and Enhanced stay tight-lipped: a failed job shows its
+status lines and run record, and anything more leaves only through a `job_log`
+output request.
 
-## 9. Import and output airlocks, and custody
+**Session logs.** Session log content is visible only inside the running
+session. Outside it, people see platform status lines only: start, stop, exit
+state and size. Revoking a person's access stops their running Controlled sessions.
 
-The output airlock is the governed route for results leaving a project through enumerated file routes. It is **Current (Partial)**: the decision and release flow is enforced, but the manifest is the requester's selected subset rather than a staging census, release is not project-state gated, and a delivered copy cannot be revoked. The import airlock is the governed inbound record and is evidence-only. They share a vocabulary but not a capability level.
+**Contained reviewer session.** At Locked and Enhanced, checkers review
+staged output in a contained session: a sidecar-delivered desktop with the
+request's staged content mounted read-only, paste-in blocked, no download and
+no egress. Review access is recorded sight of the content under review, bound
+to one request; it is not data access and needs no data-use grant. A custodian reviewing an import at Locked and above uses this session too (§9.3, step 3). Checkers and custodians may be guests from outside the tenant (06 §3); a guest uses the same review session and never gains data access. Each session is bound to one request and recorded as audit entries (start,
+stop, files opened); the screen is not recorded.
+
+## 9. Airlocks and custody
+
+Airlocks are the governed routes for data entering and leaving a project.
+Output and import airlocks share a vocabulary — request, manifest, checks,
+decision, receipt — and each records every step in the audit trail.
+
+Nuvolos ships a required baseline of checks for each level, and no one can
+weaken it. A control bypass (§10.3) never reaches the airlock checks. Checkers are assigned by someone who holds no `EDITOR` or `BATCH_RESEARCHER` role in the space, except through the small-team route (06 §7.8), which is available at Controlled and Locked only. The data owner sets the uninspectable-output policy and the
+disclosure thresholds for a project, and the project owner may propose them. The data owner also sets the output-name anonymisation flag per space (§6.3).
+The disclosure threshold floor is 10: it can be raised, never lowered. The custodian adds dataset-specific import checks. Any change to
+check configuration is a recorded configuration change under the governance
+gates. Advisory checks inform the reviewer; they never block.
 
 ### 9.1 Output: decision and release are separate acts
 
-At `2cd1210` the order is:
-
-1. **Submit.** `POST /airlock/v1/requests` accepts a request only for a Controlled space, from a human author, submitter or sponsor with `SUBMIT_EXPORT`. It freezes a manifest of the selected files with checksums, records `coverage_basis=owner_approved_subset`, sets `state=submitted` and starts the SLA and long-stop clocks (`app/core/airlock/service.py:544-620`).
-2. **Source-owner approval.** `POST /airlock/v1/requests/<arid>/owner_approval` is decided by the effective and real `DATA_OWNER`; only a data owner may source-approve an export, while a custodian decides the import. The approval is bound to the request fingerprint and the dataset and version. It is required to release, not to review: detail, claim, reassign and decide work before it exists, and a refusal does not transition the request (`app/core/custody/owner_approval.py:327-397`; `app/controller/custody_controller.py:806-820`; `app/controller/airlock_controller.py:1828-1836`).
-3. **Checker claim and review.** The checker queue, claim, reassign and diff routes require an assigned, eligible, human checker and enforce separation of duties. The checker gets a read-only inline content view and records manifest progress (`app/core/airlock/checkers.py:129-230,380-470`; `app/core/airlock/checker_content.py:260-467`).
-4. **Checker decision.** `POST .../decide` records canonical `approve`, `return` or `reject` with frozen reasons and writes `decided`; canonical decisions mint no link. Legacy `decision=release` is accepted as an alias: it records approval and calls the release path in one transaction, and only succeeds if the caller also holds release authority (`app/core/airlock/decide.py:1-10,410-481`; `app/controller/airlock_controller.py:3671-3735`).
-5. **Release.** `POST /airlock/v1/requests/<arid>/release` is a separate act. The actor must be the current approving data owner, or a `RELEASE_AUTHORITY` grant with a data-owner basis. The requester never releases. There is no separate per-request L1 release-delegation grant; the authority is the owner's matching approval or a standing data-owner-backed `RELEASE_AUTHORITY` grant. Release re-hashes the manifest and requires manifest completeness and review progress, no content block, no blocking check results, coverage, basis, a current exact-fingerprint owner approval and tier. A required check result of `fail` or `not_performed` blocks release with `check_not_performed`; checks are advisory at submit, not at release. An unreviewed manifest entry refuses with `manifest_incomplete`. It then mints one recipient-bound single-use door link in the same transaction as the release event (`app/core/airlock/decide.py:448-488,516-690`; `app/core/airlock/access.py:150-230`).
-6. **Door.** `GET` and `HEAD /airlock/v1/door/<token>` are unauthenticated capability URLs. `HEAD` classifies without spending the link; `GET` atomically claims, commits, then streams. `used_at` and delivery evidence are written only after the stream. The token is hashed at rest and never logged. Redemption re-checks revocation, expiry, tier, owner approval, fingerprint and manifest (`app/core/airlock/door.py:1-100,418-508,588-655`).
-
-The two recent fixes that matter for documentation are the **owner-approval fingerprint** and the **separate release authority**. "The data owner approves the exact request; release is a separate data-owner-backed act" is the correct statement for this release. A checker decision alone does not release content. A deciding checker who also holds an effective data-owner-backed `RELEASE_AUTHORITY` can release unless they are also the source approver; `decider_is_approver` is the current separation-of-duties block (`app/core/custody/owner_approval.py:186-210`; `app/core/airlock/decide.py:415-445`).
-
-Release is **not** project-state gated at this pin. `release_request` re-reads tier, request state, decision, owner approval, manifest, coverage, checks and content, but does not call `assert_protected_work_allowed`. A suspended or closed project is therefore not denied by that gate. Close-out blocks open airlock states (`submitted`, `in_review`, `approved`), not a `decided` request (`app/core/airlock/decide.py:516-635`; `app/core/closeout.py:46-49`). Whether `Closed` must refuse release is a decision still to make and enforce.
+1. **Submit.** `POST /airlock/v1/requests` accepts a request for a space at
+   Controlled or above, in an `active` project, from a project member or from
+   an agent acting within its sponsor's scope. Agents may submit requests;
+   they never review, decide or release. An agent's sponsor counts as the requester when the agent requests. The platform freezes a manifest
+   of the selected files with checksums, produces a coverage report of
+   everything staged, runs the required checks for the request kind, and starts the output request long-stop, the 30-day limit after which an undecided output request expires. The required output checks are manifest integrity (checksums), a file-type allow-list (other types fall under the data owner's uninspectable-output policy), a malware scan, a secret and credential scan, statistical disclosure control on tabular outputs (a minimum cell threshold, with a floor of 10, plus dominance and differencing checks against the project's cumulative release history) and cleared outputs in any notebook. Model weights and fitted model objects are flagged and stay inside unless the uninspectable-output policy allows them; a failed or missing required check holds the request, except a failed statistical check (see below). A failed statistical check (threshold, dominance or differencing) sends the request to `in_review`, flagged "statistical check failed: exception required", and release stays blocked until the checker's rationale and the data owner's approval for that request are recorded. A check that did not run never passes. Malware, secret, integrity and file-type checks have no exception. Unselected staged files never block release and are never released. A coverage gap, which is a selected item that the coverage report does not cover, blocks release.
+2. **Data-owner approval.** The space's `DATA_OWNER` approves the source,
+   bound to the request fingerprint: one digest over the manifest checksums,
+   the declared recipient and destination, the source dataset versions and, where the one-time code goes by text message, the recipient's phone number.
+   Review can run in parallel; the approval is required for release.
+3. **Checker review.** The assigned checker claims the request and reviews a
+   read-only inline view of each manifest entry, recording progress. At
+   Locked and Enhanced, two assigned checkers review independently, in the
+   contained reviewer session where content needs it.
+4. **Checker decision.** Each checker records `approve`, `return` or `reject`
+   with reasons. A decision never mints a link. At Locked and Enhanced, both
+   checkers must approve; a disagreement returns or rejects the request.
+5. **Release.** `POST /airlock/v1/requests/<arid>/release` is a separate
+   act, performed by the `DATA_OWNER` who approved the source or by a `RELEASE_AUTHORITY`
+   holder. The requester never releases. Release passes the
+   project-state gate, re-hashes the manifest, and requires a complete and
+   fully reviewed manifest, no failed or missing required check (output checks
+   block release; a flagged statistical check blocks it until the exception is recorded), no coverage gap, a current source approval bound to the
+   request fingerprint and the space's level. It then mints one
+   recipient-bound, single-use delivery link in the same transaction as the
+   release event.
+6. **Door.** A delivery link is a single-use capability URL, hashed at rest and
+   redacted from logs. `HEAD` on `/airlock/v1/door/<token>` checks the link
+   without spending it; `GET` claims it, commits, then streams. The one-time
+   code is checked before the link is claimed. Delivery evidence is written after the stream completes. The token is hashed at rest, and every log point on the path redacts door
+   paths. Redemption re-checks
+   revocation, expiry, level, project state, source approval, fingerprint and
+   manifest. Suspending a project, or applying a protective freeze, revokes its live links.
 
 ### 9.2 Door invariants
 
-- One live link per request, enforced by a partial unique index. The default TTL is 3,600 seconds, capped by the 30-day long-stop. Re-issue is a release-authority act through the same `/release` route with `reissue=true`, inside the 7-day release window; the requester cannot release or re-issue. A fresh link is rate-limited (`flask_default_variables.yaml:29-37`; `app/core/airlock/door.py:540-610`; `app/controller/airlock_controller.py:2820-2880`).
-- An external recipient is email-bound; an internal-space recipient is identity-bound. OTP attempts are rate-limited. A valid link is never refused by the probe budget (`app/core/airlock/door.py:169-237,676-700`).
-- The door is the only byte-returning endpoint exempt from the Controlled export gate (`app/core/export_gate.py:1-20,63-150`). That exemption is why the door re-checks the manifest and fingerprint at redemption instead of trusting the release event.
+- One live link per request. The default lifetime is set in §11.6 and sits
+  within the link ceiling (§11.6). Re-issue is a release-authority act on the same route,
+  inside the re-issue window (§11.6), and is rate-limited.
+- An external recipient is bound to a one-time code. At Controlled the code
+  goes by email. At Locked and above it goes by text message by default, to a phone
+  number recorded with the recipient when the release is requested; the number is part of the request fingerprint. An internal
+  recipient is bound to their platform identity. The one-time code is
+  checked before the link is claimed. Code attempts are counted in the database and rate-limited.
+- A space-to-space transfer's recipient is the destination space's import
+  quarantine, never a person's device. Migration of a dataset space to an
+  Enhanced deployment follows its own migration procedure, not this route.
+- The door is the only byte-returning endpoint exempt from the export gate,
+  which is why it re-checks the manifest and fingerprint at redemption rather
+  than trusting the release event.
+- A dropped stream does not count as delivery. A recipient receipt records
+  delivery time, recipient and the delivered fingerprint, and the delivery
+  carries the release's handling conditions and expiry.
 
-### 9.3 Import: evidence-only custody
+### 9.3 Import airlock
 
-The import airlock is **Current** only as a custody record:
+1. **Submit.** A project member or agent submits, in an `active` project, an import request naming a
+   source: a platform snapshot, an upload, a URL or an object-store location.
+   A snapshot of another space at Controlled or above can be named only after
+   that space has released it through its output airlock. The platform copies
+   the source into a per-request quarantine and freezes a manifest with
+   checksums. A dataset-space data steward may submit an import request; the deciding custodian is never the steward.
+2. **Checks.** The checks run on the quarantined bytes. The required import
+   checks are a malware scan, a file-type allow-list with integrity checks
+   (checksums, archive expansion and size limits), licence and terms recorded,
+   and schema or metadata validation where the dataset defines one. A
+   direct-identifier (PII) scan is advisory unless the dataset's conditions
+   make it required. A failed or missing required check holds the request and
+   blocks approval.
+3. **Decision.** A `CUSTODIAN` who is not the requester approves, returns or
+   rejects. Before deciding, the custodian sees the check results and checksums
+   and may open the quarantined files. At Controlled the files open read-only in
+   the quarantine viewer. At Locked and above they open only inside a contained
+   review session, as checkers do. This is review access: no data-use grant, no
+   copy-out, and every open is recorded. Project compute cannot reach quarantine.
+   At Enhanced, imports work as at Locked, and the custodian and the admitting
+   data owner are two different people.
+4. **Publication.** At Controlled, and at Locked and above for a later version of an admitted dataset, the custodian's approval publishes an immutable dataset version, bound to the source digest. Publication is a single event in the dataset space. At Locked and above, a dataset new to a project is admitted to that project by the project's own data owner before its first mount and before any data-use grant there (new-dataset admission, per project); activating a Locked or Enhanced project requires admission of each dataset new to it. A later version of an admitted dataset goes to custodian approval and then publication, and admission repeats only when the asset-owner conditions have changed since the project's last admission. Conditions exist before the first
+   mount; "no conditions" is an explicit recorded choice. Where the permitted data differs, use separate spaces; a shared area needs a live data-use grant for every dataset mounted in it. The information asset
+   owner sets the conditions that apply to it. A change or revocation of
+   conditions notifies the data owner and suspends dependent data-use grants and freezes affected instances pending custodian review,
+   until the controller representative re-agrees. A project mounts the dataset
+   read-only once the controller representative has agreed that project's
+   access and the project is `active`.
 
-- `source_kind=platform_snapshot` only: a live, non-development snapshot the space already stores. External upload, URL fetch and object-store attach are refused by schema and policy (`app/model/tre_import_request.py:1-140`; `app/core/custody/imports.py:699-977`).
-- A DATA_OWNER or CUSTODIAN who is not the requester decides approve, return or reject. A failure state blocks approval. Approval binds one decision-only dataset version and records the source digest (`app/core/custody/imports.py:989-1036,1128-1395`; `app/core/custody/dataset_versions.py:379`).
-- `assert_intake_available` always raises `import_intake_unavailable`. There is no quarantine, check engine, publication or read-only mount (`app/core/custody/imports.py:1408-1418`).
-- Expiry is evaluated lazily at decision time; there is no import reaper.
+Undecided import requests expire after 3 days by default, and the expiry pauses
+while a request is `held` or `returned`, and while the project is frozen (§11.6). Quarantine is purged when the
+import request reaches a terminal state.
 
 ### 9.4 Job airlock kinds
 
-`job_output`, `job_log`, `job_input` and `secret_request` are shipped kind values, with checker kinds `export`, `job_log`, `job_input` and `secret`. `job_output` reuses the output manifest; `job_log` has its own manifest and range rules. `secret_request` has a writer that creates a pending grant and an `airlock_request(direction=import)`; approval flips the grant and mints no door link (`app/core/runs/job_secrets.py:590-640`). `job_input` approval is represented by the decision event itself; no general job-input byte-intake route exists. Job **submit and mint** remain gated by `COMPUTE_JOBS_ENABLED` and the tenant `jobs_ready` proof; reads, cancel, receipts, logs and pool inventory are not gated (`app/core/airlock/kinds.py:1-115`; `app/core/airlock/decide.py:820-900`).
+| Kind | Checker kind | Purpose |
+| :--- | :--- | :--- |
+| `job_output` | `export` | Job results a person or agent has staged to leave the project; reuses the output manifest and release flow. |
+| `job_log` | `job_log` | Approved ranges of job process output; its own manifest and range rules. |
+| `job_input` | `job_input` | Code and inputs, travelling through a per-request quarantine. Whole job input and image at Locked and Enhanced; approved byte for byte by one assigned checker. |
+| `secret_request` | `secret` | A secret a job needs, decided by an assigned checker who is not the job runner. Approval activates the grant and mints no link. The airlock applies at Locked and above; at Open and Controlled the checker approves before submit. |
 
-### 9.5 Airlock retention
+Each kind has required checks before a person decides. For `job_log`, the
+required checks are a secret and credential scan and range and size limits,
+with a direct-identifier scan advisory. For `job_input`, the image must be on
+the approved, pinned list, the input bytes must match the snapshotted
+selection, submitted code passes a malware scan, and declared packages must be
+approved versions. For `secret_request` at Controlled, the secret's destination must be in
+the project's egress ledger; at Locked and above, it must be an internal
+platform service. An expiry must be set, and the secret is bound to one
+project.
 
-No purge job exists for airlock requests, decision events, reports, door links or import rows. The 30-day long-stop moves a request to `expired`; it does not delete rows (`app/core/airlock/service.py:280-290`; `app/core/airlock/door.py:396-405`; `doc/tre/airlock-reaper-runbook.md`). The reaper is invoked through the generic sweep route or CLI; no chart CronJob schedules it in this repository. A deployment must supply the scheduler and monitor staleness.
+### 9.5 Request states
+
+- **Output requests** (`export`, `job_output`, `job_log`): `submitted` →
+  `checking` → `in_review` → `approved`, `returned` or `rejected`; then
+  `approved` → `released` → `delivered`. An approved output request that is not
+  released within the 7-day release window expires (`approved` → `expired`).
+  At Locked and above, a request stays `in_review` until both checkers have
+  decided. A request whose statistical check failed also sits in `in_review`, flagged "statistical check failed: exception required", until the checker's rationale and the data owner's approval are recorded.
+- **Import requests**: `submitted` → `checking` → `in_review` →
+  `approved`, `returned` or `rejected`; then `approved` → `published`.
+- **Job input and secret requests**: `submitted` → `checking` →
+  `in_review` → `approved`, `returned` or `rejected`.
+
+Every request kind has the side states `held` (a required check failed or did
+not run, other than a statistical check), `withdrawn` and `expired`. A held request can be rerun, returned or
+withdrawn. It cannot be approved or rejected. A rerun, after the check is rerun or the
+problem is fixed, returns it to `checking`. Undecided import requests expire after 3
+days by default, and undecided output requests keep the 30-day long-stop
+(§11.6). The display names are
+Submitted, Checking, In review, Approved, Returned for changes, Rejected,
+Released, Delivered, Published, Held, Withdrawn and Expired.
+
+### 9.6 Airlock retention
+
+Airlock and import records follow the retention rules in §5.3. Records are kept at
+least as long as their audit rows. The reaper expires undecided output requests at the long-stop and undecided import requests at their expiry (§11.6). Other rows and staged bytes, except import quarantine, are purged at the end of the retention period, and each purge writes a purge record to the audit trail.
 
 ## 10. Audit, evidence and verdict
 
-The audit trail is a literal `audit`-schema table, `audit.audit_event`, append-only by UPDATE, DELETE and TRUNCATE triggers (`app/model/audit.py:1-20`; `migrations/versions/nv2026110201_audit_diary.py`). `record()` is the only writer. A transactional row is hash-chained inside the caller's transaction, and a chain failure rolls the caller back before raising `audit_chain_failed`. An asynchronous row commits on its own session and by default is counted and logged without raising; a caller that opts into `raise_on_failure` receives `audit_async_write_failed` (`app/core/audit.py:1050,1079,1310-1330`). The chain is scoped by `(org_id, region)`, serialised by a transaction-scoped advisory lock and hashed with an unkeyed canonical digest (`app/core/audit_chain.py:1-40,219-228`).
+The audit trail is the table `audit.audit_event`, append-only through
+triggers that refuse UPDATE, DELETE and TRUNCATE. Audit rows are hot in
+PostgreSQL for 90 days, then move to a write-once, encrypted archive; retention
+is set per event class (§5.3). Airlock and import records move to the archive
+with their audit rows, so every receipt can still be rebuilt from it. One writer records every
+event. State-changing events, such as grants, decisions, releases and level and state changes, are transactional: each is hash-chained inside the caller's transaction,
+so a mutation and its audit row commit together or not at all. The other events are asynchronous: an
+asynchronous event commits on its own session, a failed write raises an alert, and the class is reconciled daily against current state. Chains are scoped by organisation and region and serialised by a
+transaction-scoped lock. A daily verifier recomputes every chain and records
+the result, so a break in any chain is detected. Someone who can rewrite rows
+and recompute the chain defeats this check. The trail is tamper-evident.
 
 ### 10.1 Coverage
 
-Fourteen event classes are documented. Authentication is `NO_WRITER` because sign-in is federated. Data access and egress is `CAPTURE_START` from 2026-12-10; dataset and instance open still have no writer, so "data access" evidence is partial. Clipboard transfer has a writer for refused over-cap transfers only; allowed transfers have no producer yet, so that class is not a complete census. Governance assignments, agreement changes and deletion/close-out have writers from this release; earlier events in those classes are not reconstructable. The remaining classes are `WRITTEN` (`app/core/audit_coverage.py:60-230`; [04_for_compliance_and_legal.md](04_for_compliance_and_legal.md) at the event class table).
+Fourteen event classes are recorded, matching the list in
+[04_for_compliance_and_legal.md](04_for_compliance_and_legal.md):
 
-A missing row in a no-writer class means "not recorded", not "did not happen". That distinction belongs in any audit statement built from this trail.
+1. Authentication (sign-in, ingested from the identity provider).
+2. Access-control changes.
+3. Data access and egress, including dataset and instance open.
+4. Invitations and requests.
+5. Governance assignments.
+6. Decisions.
+7. Refusals and failures.
+8. Level and enforcement changes.
+9. Clipboard and transfer attempts.
+10. Break-glass and privileged access.
+11. Agent and machine actions, including runs and jobs.
+12. Agreement changes.
+13. Deletion and close-out.
+14. Pauses and protective freezes.
 
-### 10.2 Export, signing and retention
+Every class has a writer and a documented capture-start date.
 
-- Export runs daily as JSONL plus GPG to a platform bucket, a customer S3 destination or pull-only. Destination configuration is fail-closed; customer credentials live in a generated Secret. A failed delivery raises an alert but is not proof of arrival. The receiver verifies with a pinned script and the live chain head (`doc/tre/audit-export.md`; `app/core/audit_export.py:1-60`; `app/core/audit_package.py`).
-- The export CronJob is suspended by default. The tenant has no off-platform copy until a destination, GPG key and enablement are configured (`charts/nv-backend/values.yaml:247-264`).
-- Receipts and audit rows are unsigned. The chain is tamper-evident, not tamper-proof: someone who can rewrite rows and recompute the chain can defeat it. GPG protects export transport and at-rest copies, not the live database.
-- A receipt is rebuilt from the row, the decision event and the audit row. A disagreement returns one 409, never a partial receipt (`app/core/airlock/receipt.py`).
-- `tre.retention-policy/v1` reports the live table as append-only and indefinite unless `AUDIT_RETENTION_DAYS_BY_CLASS` states a period. A stated period is not enforced by a prune job (`app/core/tre/retention.py:1-140`).
+### 10.2 Export and receipts
+
+- Export runs daily as GPG-encrypted JSONL to the tenant's destination: a
+  platform bucket, customer S3 or a customer-pull export. Customer credentials live in the
+  deployment's key service (Azure Key Vault on Nuvolos-hosted deployments). A
+  failed delivery raises an alert and retries. Export continues when
+  verification fails, with the failed range flagged. Chain heads are published
+  to the customer daily. The receiver checks that each chain head extends the
+  last.
+- Every tenant with a space at Controlled or above has a customer-owned
+  destination or pulls the export itself. A platform bucket can be added, but
+  it never counts as the off-platform copy. A customer-pull tenant counts as holding
+  the off-platform copy only while its pulls are current: no pull for 7 days
+  raises an alert to the tenant and shows on the verdict page.
+- Decision receipts are rebuilt from the request, the decision event and the
+  audit row. A disagreement between the three returns a conflict,
+  never a partial receipt.
+
+**Decision notes.** The free-text reason that a checker, approver or platform operator writes with a decision is stored outside the audit rows, in a separate note store. The audit row holds a reference to the note and a checksum of it. Each note is scanned before it is saved.
 
 ### 10.3 Verdict and deployment evidence
 
-The verdict page shows one state per control per cluster class: enforced, not enforced, not proven, not applicable or stale. Missing evidence is `not proven`; old evidence is `stale`. A run-only row is `unverified`, never `enforced`; only a signed snapshot is an `enforced` source (`doc/tre/verdict-page.md:1-60`; `05_glossary.md` at the verdict entry).
+The verdict page shows one of six states per control per cluster class:
+enforced, not enforced, not proven, not applicable, stale or re-sign pending. It also shows the
+deployment's audit-chain mode. Among the controls it shows per class are edge
+log redaction, the absence of privileged containers in `nv-apps`, and that no
+operations tool is reachable from the internet. Missing evidence shows as
+not proven, old evidence as stale. Only a signed-off evidence record can show a
+control as enforced. An evidence record is signed off by two named people: the
+platform operator's security lead and a second platform operator who did not
+collect that evidence. At Enhanced, the reviewer of the
+organisation that owns the project (its `BREAK_GLASS_REVIEWER`, customer-designated security contact) signs an
+attestation of receipt on the evidence record as third signatory. It confirms
+the tenant received and reviewed the record, not that the controls were
+verified. Dedicated deployments can add independent assurance by an assessor the
+customer chooses, and the verdict page shows when it was last done. The
+`BREAK_GLASS_REVIEWER` is mandatory at Enhanced, and the attestation is due within 30 days of each sign-off; after that, the evidence counts as stale for that deployment.
+A sign-off goes stale after 90 days. Stale evidence refuses new starts on the class and never shows as enforced.
 
-The committed snapshot at this pin is the current deployment statement:
+A **material change** is a change to a component that the evidence record
+lists as relevant to a control: binaries, environment variables, linking
+parameters, data or code that the control depends on. Feeds that carry their
+own freshness evidence, such as malware signatures and vulnerability
+databases, are not material changes; their freshness is itself a monitored
+control. A material change makes the class's sign-off stale. There is a 7-day
+re-sign window after it (§11.6). During the window, work continues, the verdict
+shows "re-sign pending" and an alert is raised. After it, stale evidence
+refuses new starts on the class. Stale evidence never removes the placement of
+running work and never suspends a project.
 
-- `claim_status = pending_signoff`, `signoffs = []`;
-- every class and control cell (`egress`, `restricted_profile`) is `OPEN`;
-- generated 2026-11-02.
+Placement uses the same evidence. An agent run or job is placed only on a
+class whose egress and profile controls are proven in a signed-off evidence
+record, with agent eligibility and a current placement check result, produced by the platform's placement preflight, that covers the
+run and the class. A level is offered only on classes whose evidence record proves
+that level's controls.
 
-Source: `app/core/tre/egress_verdicts.json`. The readiness pilot is `blocked`, `track_record.status=undecided`, with no signoffs (`app/core/tre/readiness/pilot.json`; `doc/tre/readiness/README.md`). This is why claims on this page say "per deployment" and why the verdict page is not green. The absence of signoffs is itself evidence: agent placement keeps refusing until the class is `PROVEN` and a decided, fresh placement record covers the run. Because the committed pilot is blocked with `track_record.status=undecided`, the placement gate refuses `placement_undecided` even for a class whose egress evidence is `PROVEN` (`app/core/runs/placement.py:288-308,510-565`; `app/core/tre/readiness/pilot.json`).
+**Control bypass.** Only controls that the evidence record marks as
+bypassable (for example the admission policy during an upgrade) may be
+bypassed. A bypass is second-approved, time-boxed and tenant-notified; the
+verdict shows the control as "not enforced" while it lasts and keeps a bypass
+history per class. At Enhanced, and at Locked where the tenant opted in, a
+bypass that could reach tenant data needs the `BREAK_GLASS_REVIEWER`'s approval
+before it starts (§7.4). Never bypassable: the session copy-out block, airlock
+checks, separation-of-duties checks, MFA, default-deny egress and the
+reviewer's prior approval.
 
 ## 11. Deployment and operations
 
@@ -430,240 +995,289 @@ Source: `app/core/tre/egress_verdicts.json`. The readiness pilot is `blocked`, `
 
 | Chart | What it runs |
 | :--- | :--- |
-| `nv-backend` | Private API, workers, Flower, audit verify and export CronJobs, ingress and HTTPRoute, TUS receiver, finalizer and cleanup, optional job output and log PVCs. API and workers mount the broad CephFS tree and `/dev/fuse`. |
-| `nv-backend-init` | Redis broker, Redis store, go-informer, init job, Redis commander, tenant-bootstrapper autoscaler RBAC and network policies. |
+| `nv-backend` | Private API, workers, Flower (single sign-on with MFA, task arguments and results redacted), audit verify and export CronJobs, sweep scheduler, model gateway, ingress and HTTPRoute, TUS receiver and finalizer, job output and log volumes. |
+| `nv-backend-init` | Redis broker, Redis store, go-informer, init job, tenant-bootstrapper RBAC and network policies. |
 | `nv-public` | Public API. |
-| `nv-apps` | Workload namespace: restricted-profile and job-profile service accounts and VAPs, baseline and restricted NetworkPolicies, priority classes and image-pull secrets. |
-| `nv-backend-test-job` | Test-only workload. |
+| `nv-apps` | Workload namespace: restricted and job service accounts and admission policies, per-level NetworkPolicies, priority classes and image-pull secrets. |
 
-The shipped namespace split is release namespace (typically `nuvolos`) for the backend, `nv-apps` for workloads, `envoy-gateway-system` for the gateway and `nv-logging` for the session log store (`app/core/session.py:260-275`). These are chart defaults and can be configured; a deployment must record its actual values.
-
-The Helm render is not the deployment. PostgreSQL, the Ceph clusters, object storage, DNS and certificates, Envoy Gateway, OpenSearch and tenant control planes are external prerequisites. A successful `helm install` does not prove that the edge, storage or audit path is healthy.
+The namespaces are the release namespace (typically `nuvolos`) for the
+backend, `nv-apps` for workloads, `envoy-gateway-system` for the gateway and
+`nv-logging` for the session log store. Each deployment records its actual
+values. PostgreSQL, Ceph, object storage, DNS and certificates, Envoy
+Gateway, OpenSearch and tenant control planes are provisioned and monitored
+alongside the charts; a deployment is healthy when its edge, storage, audit
+and evidence checks pass, not when `helm install` succeeds.
 
 ### 11.2 Tenant clusters
 
-A tenant cluster is a cozystack/Kamaji hosted control plane created from a `kubernetes-switchcloud` CR. Bootstrap is resumable through the stages `talos_image -> cluster -> workload_infra -> restricted_profile -> ingress_prereqs -> storage -> linkerd -> ingress_dns -> gpu -> verification` (`app/core/tenant_cluster.py:40-50`). The backend records `bootstrap_stage`, `restricted_profile`, `admission_mechanism` and `jobs_ready` only after the Job succeeds; a failed Job downgrades the claim (`app/core/tenant_cluster.py:4241-4360`).
+A tenant cluster is a cozystack/Kamaji hosted control plane. The bootstrapper
+brings it up through resumable stages: `talos_image → cluster →
+workload_infra → restricted_profile → ingress_prereqs → storage → linkerd →
+ingress_dns → gpu → verification`. The backend records each stage, the
+restricted profile, the admission mechanism and `jobs_ready` only after the
+stage's check succeeds; a failed check lowers the recorded state.
 
-The backend reaches a tenant through a stored kubeconfig and Secret (`TenantCluster.kubeconfig_srid`, `kubeconfig_secret_name` and `kubeconfig_secret_namespace`) and requires an explicit `tenant_tcid` for tenant-class jobs (`app/model/tenant_cluster.py:1-220`). A tenant-class run without that binding fails `run_tenant_unresolved` before any Secret or Job. Tenant node pools are resynced from the provider; space placement then resolves the tenant and allowed pools.
+The backend reaches a tenant through a kubeconfig held in the deployment's key service and
+fetched by workload identity. Tenant node
+pools resync from the provider, and space placement then resolves the tenant
+and its allowed pools.
 
-### 11.3 Switches that change availability
+### 11.3 Configuration
 
-| Key | Default | Effect |
-| :--- | :--- | :--- |
-| `COMPUTE_JOBS_ENABLED` | `false` | No job submit or mint; a submit is refused with `job_submit_disabled`. Reads, cancel, receipts, logs and pool inventory remain live, and the job UI routes remain available and show refusals. Enabling requires job output and log PVCs and tenant readiness. |
-| `JOB_POOL_QUEUE_ENABLED` | `true` | An over-cap submit becomes a queue hold; otherwise it returns 429. |
-| `JOB_POOL_QUEUE_MODE` | `{}` | Per-pool `cap`, `kueue` or `fallback`; default `cap`; no Kueue deployment. |
-| `AIRLOCK_DOOR_BASE_URL` | `null` | If null and the Host is not allow-listed, release raises `RuntimeError` rather than building a link from an unapproved Host. |
-| `AIRLOCK_RUN_OUTPUTS_ROOT`, `JOB_LOG_ROOT`, `JOB_LOG_STAGING_ROOT`, `JOB_OUTPUT_STAGING_ROOT` | `null` | These four roots are boot-checked when jobs are enabled: a missing or unusable directory aborts process start. |
-| `JOB_SELECTION_STAGING_ROOT` | `null` | Not boot-checked. Without it, the submit/copy fallback for a selected input is unavailable; resolution fails at submit rather than at boot. |
-| `SESSION_CHANNEL_CONTROLS_VERIFIED` | `""` | Comma list of `channel:control`; empty or an unknown token denies Controlled starts. |
-| `KASMVNC_POLICY_VERIFIED_SPIKES` | `""` | Must contain `mount_precedence`, `cut_text_size` and `dlp_schema`; empty or partial refuses Controlled KasmVNC starts. |
-| `KASMVNC_UNCOVERED_CHANNELS` | `""` | A deployment may declare Guacamole and web-IDE clipboard gaps; otherwise those starts refuse. |
-| `TRE_CLOSEOUT_LEGAL_REVIEW_REQUIRED` | `false` | Enables the optional close-out legal decision. |
-| `AUDIT_CHAIN_MODE` | `enforce` | `off` is accepted only in local and test environments. |
-| `AUDIT_EXPORT_ENABLED` / chart `auditExport.suspend` | suspended | Export does nothing until destination, GPG key and enablement are set. |
+| Key | Effect |
+| :--- | :--- |
+| `COMPUTE_JOBS_ENABLED` | Turns on job submit for the deployment. Requires the job output and log roots and a `jobs_ready` tenant. |
+| `JOB_POOL_QUEUE_MODE` | Per-pool `cap` or `kueue` (§6.4). |
+| `JOB_POOL_CONCURRENCY_CAP` | Deployment-wide job slot ceiling. |
+| `JOB_GPU_ALLOW_SET` | GPU models jobs may request. |
+| `AIRLOCK_DOOR_BASE_URL` | Base URL for delivery links. Release refuses to build a link from any other host. |
+| `AIRLOCK_RUN_OUTPUTS_ROOT`, `JOB_LOG_ROOT`, `JOB_LOG_STAGING_ROOT`, `JOB_OUTPUT_STAGING_ROOT`, `JOB_SELECTION_STAGING_ROOT` | Storage roots for job outputs, logs and input selections. Each is checked at boot when jobs are on; a missing root stops the process from starting. |
+| `AUDIT_CHAIN_MODE` | `enforce` in every deployment; `off` exists for local development only. Shown on the verdict page. |
+| `AUDIT_EXPORT_*` | Tenant export destination, GPG recipients and schedule. |
+| `AUDIT_RETENTION_DAYS_BY_CLASS` | Retention per audit event class (§5.3). |
+
+Close-out legal disposition is not a deployment setting. Each organisation or
+project sets it as policy.
 
 ### 11.4 Operational cadence
 
-- Audit verification at 02:17 UTC.
-- Audit export at 02:30 UTC when enabled.
-- TUS cleanup every five minutes when the receiver is enabled.
-- The airlock reaper, stuck-run sweep, job reconcile and other sweeps run on the deployment's external scheduler.
-- Restic prune is a separate maintenance action, not part of snapshot deletion.
+- Audit verification daily at 02:17 UTC.
+- Audit export runs daily after verification. It continues when verification fails, with the failed range flagged.
+- TUS cleanup every five minutes.
+- Airlock reaper, import reaper, retention purges, stuck-run sweep, job
+  reconcile and the other sweeps on the shipped scheduler, with staleness
+  alerts. Sweeps skip records under a preservation hold (§5.5).
+- Restic prune as a scheduled maintenance task.
 
-Replication and backup of PostgreSQL, the Redis instances and the Ceph clusters are deployment concerns. The charts do not make the Redis deployments highly available: both use a single replica and `Recreate`, so a restart is a broker or cache outage.
+PostgreSQL runs highly available with point-in-time recovery. Both Redis
+deployments run replicated with failover. Ceph and object storage run with
+the replication and backup each class's evidence records.
+
+### 11.5 Operations plane
+
+The operations plane is governed like the control plane:
+
+- **Tools.** Monitoring, alerting, Flower, the log-store console and every
+  database or cache console are reachable only through single sign-on with
+  MFA, never directly from the internet. Flower shows task names and states,
+  with task arguments and results redacted.
+- **Identities.** Every person uses their own identity; no administrative
+  credential is shared between people, tools or environments. Staging and
+  production have separate identity realms, separate credentials and separate
+  key services (Azure Key Vault on Nuvolos-hosted deployments), and nothing issued in one is accepted in the other.
+- **CI/CD.** Pipelines authenticate through federated workload identity and
+  receive short-lived tokens scoped to the namespaces they deploy. No pipeline
+  holds a long-lived credential or cluster-wide rights.
+- **Service accounts.** Each platform component has its own service account
+  with only the permissions it needs.
+- **Alerting.** Named signals go to the on-call rota: a failed or late chain
+  verification, any use of a privileged-access grant, an admission denial for
+  a privileged container, a sign-in to an operations tool from an unexpected
+  location, a deployment outside the pipeline, a failed audit export, a control switched off, a stalled review queue, unusual log-store queries and
+  credential use from an unexpected source. An independent heartbeat alerts
+  when the alert pipeline itself goes quiet.
+
+### 11.6 Clocks
+
+
+Every clock that sets a window, expiry or retention period is listed here; job cadences are in §11.4. "Fixed" values are
+part of the design; "default" values can be set per tenant or deployment
+within the stated limits.
+
+| Clock | Value | Fixed or default |
+| :--- | :--- | :--- |
+| Output request long-stop (an undecided output request expires) | 30 days from submission | Fixed |
+| Release window (an approved request expires unreleased) | 7 days from approval | Fixed |
+| Re-issue window | 7 days from release | Fixed |
+| Delivery link lifetime | 1 hour | Default |
+| Link ceiling (latest moment a delivery link can be valid) | 30 days from submission | Fixed |
+| Import request expiry (undecided) | 3 days; pauses while `held` or `returned` | Default; tenant may set 1–14 days |
+| Quarantine purge | When the import request reaches a terminal state | Fixed |
+| Emergency level raise | 72 hours, then the level holds and the project suspends | Fixed |
+| Incident notice to the organisation | Within 24 hours of confirming that an incident affects it; the deployment agreement may shorten it | Fixed maximum |
+| Guest access | Ends with the role or duty, and after 12 months unless renewed | Fixed maximum |
+| Protective freeze | 24 hours, unless the tenant declares an incident | Fixed |
+| Enhanced emergency exception review | Within 24 hours of the access | Fixed |
+| Manager recovery cooling-off | 72 hours, during which tenant contacts can contest; the recovered manager holds no authority until it ends without a contest | Fixed |
+| Break-glass and privileged-access window | 1 hour; 15 minutes at Enhanced | Fixed maximum |
+| Evidence sign-off | Stale after 90 days, when new starts on the class are refused; a material change also makes it stale and opens a 7-day re-sign window | Fixed |
+| Enhanced attestation of receipt | Due within 30 days of each sign-off | Fixed |
+| Session logs | 14 days | Default; tenant may adjust |
+| Job-log segments | 30 days | Default |
+| TUS upload staging | 24 hours after completion | Default |
+| Audit rows in the production database | 90 days, then the write-once archive | Fixed |
+| Audit retention | 1, 3 or 7 years by event class, with a 1-year minimum | Minimum; tenant may extend |
+| Agent key | Open: 30 days maximum. Controlled: 12 hours, minted from the sponsor's MFA sign-in and renewed through workload identity | Fixed maximum |
+| MFA-bound personal API key (Controlled and above) | 12 hours | Fixed maximum |
+| Revocation cache bound (API and agent keys) | 60 seconds | Fixed |
+| Proxy session cookie | 12 hours | Default |
+| Customer-pull export staleness alert | 7 days without a pull | Fixed |
+| SATRE pack review | Security-lead review within the last 90 days | Fixed |
+| Inactivity stop | 6 h research; 1 h scaled and student; 0.5 h prestarted scaled app; up to 24 h where the space allows a longer inactivity limit | Default |
+
+While a project is suspended, the output request long-stop, the release window, the re-issue window and the import request expiry pause; the link ceiling does not (06 §7.3).
 
 ## 12. End-to-end flows
 
-**Gate coverage.** `assert_protected_work_allowed` is called by application start, file write, TUS upload, instance creation, import submit, export submit/promote, run submit, copy and clone. It is not called by job submit (`app/core/runs/job_service.py:85,828-926`) or by release (`app/core/airlock/decide.py:516-635`). Those two paths therefore do not inherit the project-state refusal; a suspended or closed project can still reach them when their other gates pass.
-
-The flow below shows the governed output path across the planes described above. It is the path the platform can gate and record; the surrounding network and session paths are not equivalent.
+**Gate coverage.** `assert_protected_work_allowed` guards application start,
+file write, TUS upload, instance creation, import submit, export submit,
+release, promote, run submit, job submit, snapshot, copy and clone. The door
+re-checks project state at redemption.
 
 ```mermaid
 flowchart LR
-  S["Requester stages exact files"] --> SUB["Submit<br/>frozen selected manifest<br/>coverage_basis=owner_approved_subset"]
-  SUB --> CH["Assigned checker claim<br/>read-only inline view"]
-  SUB --> OA["Data owner source approval<br/>bound to request fingerprint<br/>gates release, not review"]
-  CH --> DEC{"Checker decision"}
+  S["Requester stages files"] --> SUB["Submit<br/>frozen manifest, coverage report, checks"]
+  SUB --> CH["Assigned checker(s)<br/>read-only review"]
+  SUB --> OA["Source approval by DATA_OWNER<br/>bound to request fingerprint"]
+  CH --> DEC{"Checker decision<br/>L2/L3: both approve"}
   DEC -- "return or reject" --> NO["No release"]
-  DEC -- "approve" --> REL{"Separate release act<br/>data owner or data-owner-backed<br/>RELEASE_AUTHORITY"}
+  DEC -- "approve" --> REL{"Separate release act<br/>approving DATA_OWNER or<br/>RELEASE_AUTHORITY holder"}
   OA --> REL
-  REL -- "refused: bytes changed,<br/>blocking checks, missing basis" --> NO
-  REL -- "link minted" --> DOOR["Single-use door link<br/>TTL 3600 s, 30-day long-stop"]
-  DOOR --> DEL["Recipient redeems once<br/>GET streams, HEAD does not"]
-  DEL --> EVD["Delivery evidence written<br/>after the stream"]
+  REL -- "refused: bytes changed,<br/>blocking check, project state" --> NO
+  REL -- "link minted" --> DOOR["Single-use delivery link"]
+  DOOR --> DEL["Recipient redeems once"]
+  DEL --> EVD["Delivery evidence<br/>and recipient receipt"]
 ```
 
 ### 12.1 Create a project and start a Controlled session
 
-1. A browser reaches Envoy Gateway, then the private API. An Auth0 JWT or a personal API key resolves the connection.
-2. Route authorisation checks instance editor and space access. Controlled work also passes `assert_protected_work_allowed` for project state and tier.
-3. Controlled start gates are not in the order they are often listed. The traced `start_app` order is project state, admission preflight for storage, network policies, VAP/profile and class, then the image allow-list (mode `off`, `shadow` or `enforce`; default `off`, so only `enforce` refuses), then KasmVNC policy spikes, clipboard channel coverage and file-transfer, download and print attestation, then node-pool visibility and pin (`app/core/spawner.py:3937-3951,2121-2151,4163-4190`). Other entry points must be traced separately.
-4. The spawner creates the Deployment, Service and NetworkPolicy in `nv-apps` or the tenant cluster, mounts the instance volume and sidecars, and records the `ApplicationSession`.
-5. The informer pushes Deployment and Pod status. The browser reaches the application only through the sidecar and proxy; the proxy cookie is minted by the backend.
-6. Stop comes from the user, an operator, inactivity, budget or close-out. `stop_app_session` updates the row and stops the workload. A gate refusal is typed and creates no object; a failed pod is reported by the informer failure path and is not silently retried without a new request.
+1. A browser reaches Envoy Gateway, then the private API. An identity-provider
+   JWT (Auth0 on Nuvolos-hosted deployments), or a personal API key minted from
+   an MFA sign-in at Controlled and above, resolves the connection.
+2. Route authorisation checks multi-factor sign-in, the instance role (or `BATCH_RESEARCHER` for jobs),
+   the person's data-use grant and the project-state gate. The project must be
+   `active` before a mount or session starts. For a personal API key,
+   it also checks that the key was minted from an MFA sign-in.
+3. The start path checks admission (storage, network policy, admission policy
+   and profile), the channel's verified controls, and node-pool visibility
+   and pin, and records the image digest.
+4. The spawner creates the Deployment, Service and NetworkPolicy in `nv-apps`
+   on the parent or tenant, mounts the instance volume and sidecar, and
+   records the session.
+5. The informer reports Deployment and Pod status. The browser reaches the
+   application only through the sidecar and proxy.
+6. The session stops on user action, platform operator action, inactivity,
+   budget, revocation, suspension or close-out. A refused start creates no object; a failed pod
+   is reported and never retried without a new request.
 
 ### 12.2 Upload through TUS
 
-1. The client creates or updates an upload. The receiver calls the backend authorisation endpoint with the opaque bearer and upload identity.
-2. Bytes land only in the restricted `/tus-staging` volume. The receiver never mounts the broad CephFS tree.
-3. On completion the backend queues a finalizer. The finalizer copies into instance or snapshot storage and updates the manifest.
-4. Cleanup retires cancelled or expired batches. Completed batches are retained for 24 hours by default.
-5. A full staging volume or a failed authorisation returns 503 or 4xx. A stale finalizer is retried from the trusted manifest; isolation mode uses no direct-to-CephFS path (`tus_isolation.py:1-40`; `app/core/tus_finalizer.py:1-60`).
+1. The client creates an upload. The receiver asks the backend to authorise
+   each request against the upload's identity.
+2. Bytes land only in the restricted staging volume. The receiver never
+   mounts instance storage.
+3. On completion, the finalizer moves the bytes into instance storage (Open, and Controlled once the working-file checks in §7.5 pass) or into an import quarantine (an import request), and updates the manifest.
+4. Cleanup retires cancelled and expired batches; completed batches are kept
+   for 24 hours.
+5. A full staging volume or a refused authorisation returns an error to the
+   client. A stale finalizer resumes from the trusted manifest.
 
 ### 12.3 Snapshot and backup
 
-1. A snapshot request checks the project gate and restic migration status.
-2. `create_snapshot` creates a CephFS subvolume snapshot; when `has_tables`, it clones the Snowflake schema and tables and rescans metadata.
-3. The development snapshot path is recorded. An auto-snapshot policy may also run.
-4. A backup resolves the restic target, gets or creates the per-organisation encryption Secret for S3, and runs restic.
-5. Snapshot deletion removes the Ceph snapshot and volume. Restic prune is a separate maintenance action.
-6. A migration in progress refuses snapshot, delete and start. A restic failure leaves the row and status for retry. A table-clone failure rolls back the Snowflake side.
+1. A snapshot request passes the project-state gate and the restic migration
+   check.
+2. The platform creates a CephFS subvolume snapshot and, when the space has
+   tables, a Snowflake clone with a metadata rescan.
+3. Auto-snapshot policies run on their own schedule.
+4. A backup resolves the restic target and its key (per-organisation, or per-project at Enhanced) and runs
+   restic.
+5. Snapshot deletion removes the Ceph snapshot and volume; restic prune runs
+   on its maintenance schedule.
+6. A running migration refuses snapshot, delete and start. A restic failure
+   keeps the record for retry. A table-clone failure rolls back the Snowflake
+   side.
 
 ### 12.4 Submit and observe a job
 
-1. A human uses `/orgs/<oid>/jobs`; an agent uses `/v1/jobs`. The six gates are pause, matrix, tier, pool, placement and cap. There is no project-state gate here: a suspended or closed project can still submit a job (`app/core/runs/job_service.py:85,828-926`).
-2. The target is resolved and frozen server-side: the `COMPUTE_JOB` pool, node pool, pricing and placement verdict. A caller cannot name a class.
-3. Submit writes the run, spec, attempt and dispatch intent in one transaction. A cap hold keeps `MINTED` with no intent.
-4. `K8S_JOB` mint creates a per-run Secret and a `batch/v1` Job on the resolved cluster, with the restricted profile, no service-account token, deadlines and backoff zero.
-5. Observation uses informer events, a direct Job read and the reconcile sweep. A cluster outage is not treated as a lost Job. Informer staleness can hold a `LOST` decision for up to two stale windows.
-6. At the terminal state, output settlement writes the manifest and opens a `job_output` airlock; log collection writes approved ranges and opens a `job_log` airlock; spend is settled and the finalizer cleans up.
-7. Tenant unresolved or not ready refuses before mint. An exceeded mint budget terminalises the attempt. A missing boot-checked root fails the boot; a missing `JOB_SELECTION_STAGING_ROOT` removes the submit/copy fallback and fails resolution. The reconcile sweep repairs a terminal run with a live Job.
+1. A person uses `/orgs/<oid>/jobs`; an agent uses `/v1/jobs`. The job passes
+   pause, matrix, level, project-state, pool, placement and cap submit checks.
+2. At Locked and Enhanced, the job input and image are approved through
+   `job_input`; secrets through `secret_request`.
+3. The platform resolves and freezes the target: `COMPUTE_JOB` pool, node
+   pool, pricing and placement verdict.
+4. Submit writes the run, spec, attempt and dispatch intent in one
+   transaction. A job over the pool cap waits as `MINTED`.
+5. The executor creates the per-run Secret and the `batch/v1` Job with the
+   job profile on the resolved cluster.
+6. Informer events, direct Job reads and the reconcile sweep keep the record
+   current; the budget wall and wall time stop runaway jobs.
+7. At the terminal state, outputs land in the job's output area and logs in
+   segments; spend is settled and the Secret is removed. At Locked and
+   Enhanced, `BATCH_RESEARCHER` promotes outputs by name (the platform-assigned anonymised name where the output-name flag is on). At Controlled, a
+   person promotes them. At Controlled and above, output and log requests are
+   separate steps a person or agent takes afterwards.
 
 ### 12.5 Release through the output airlock
 
-The flow diagram above is this sequence. The operational checks are:
+The flow diagram above is this sequence. The rules at release:
 
-- A byte change after approval invalidates the approval; release re-hashes and refuses.
-- Missing owner approval, a coverage gap, a manifest and basis mismatch, an unreviewed manifest entry, or a required check that is `fail` or `not_performed` refuses release with `check_not_performed` where applicable. Checks are advisory at submit; they are blocking at release, not advisory.
-- A dropped stream does not mark delivery. Re-issue is a new governed action by a release authority, not the requester. A timeout never releases.
-- The recipient never sees a link before the separate release act, and the requester cannot release their own request.
-- Release is not project-state gated: a suspended or closed project is not denied by `assert_protected_work_allowed` (see §9.1 and §13).
+- Any byte change after approval invalidates the approval; release
+  re-hashes and refuses.
+- A missing source approval, an unreviewed manifest entry, a coverage gap or a
+  required check that failed or did not run refuses release. A statistical check that failed refuses release until the checker's rationale and the data owner's approval are recorded (§9.1).
+- A suspended or closed project refuses release, and suspension revokes live
+  links. A `closing` project releases only under the wind-down condition that
+  its approved close-out records. That condition exists only when close-out was
+  requested from `active`. A `closing` project entered from `suspended` releases
+  nothing.
+- A dropped stream is not delivery. Re-issue is a new act by a release
+  authority, within the re-issue window (§11.6). A timeout never releases.
+- The recipient never sees a link before the release act, and the requester
+  never releases their own request.
 
 ### 12.6 Close out
 
-1. A project writer records a structured disposition row for each of the eight planes.
-2. An independent approver approves execution; the executor cannot be the close-out decider.
-3. The executor revokes access, stops observed sessions and stops runs where the executor holds the governed operator authority.
-4. Each observation is recorded as a check. The project becomes `Closed` only when every check passes.
+1. A project writer requests close-out from `active` or `suspended`, also under
+   an expired or terminated agreement, and records a disposition for each of the
+   eight planes and for the keys. A pending output request blocks the request, so every output request is submitted before close-out is requested.
+2. The custodian and the platform operator sign each row, attesting the plan,
+   before approval.
+3. An independent project approver approves. At Enhanced, approval also needs a
+   second authorisation. The approval records the wind-down condition and,
+   where policy requires one, a close-out legal disposition. A
+   rejected approval returns the project to its prior state.
+4. The `CLOSEOUT_EXECUTOR` revokes space roles, data-bearing grants and agent
+   keys, stops sessions, runs and jobs, and carries out each disposition. It revokes its own grant last, at deletion. Shared-mode home folders are never cleaned up. A
+   failed execution stays in `closing`, is recorded and is retried.
+   Organisation-scoped access that reaches the space is listed for the
+   organisation manager to resolve.
+5. Each plane and each step is verified, with one recorded check per plane and
+   per step. The project becomes `closed` when every check passes.
+6. The executor deletes the closed space. Decider ≠ executor, and decider ≠
+   delete actor.
 
-A non-sysadmin `CLOSEOUT_EXECUTOR` cannot cancel open runs. The workload check fails, and `Closed` is not written; the project stays `closing`. That is the correct fail-closed outcome, not a UI defect. Residual organisation roles and human API keys are reported as residual rather than revoked, and an organisation-derived data-access row blocks `live_grants` (`app/core/closeout.py:341-370,420-480,860-992`).
+## 13. Failure behaviour
 
-## 13. Failure modes and residual limits
+| Failure | Behaviour |
+| :--- | :--- |
+| PostgreSQL unavailable | The API and workers stop accepting mutations. A transactional audit write that cannot commit aborts the mutation with it, so no transactional event changes state without evidence. |
+| Redis failover | Brokering and caches move to the replica. During the switch, rate limits run in process memory and enqueues retry. Running work continues. |
+| Informer down | Sessions keep running. Job observation continues through direct reads and the reconcile sweep; a live Job is never declared lost because the informer is silent. |
+| Tenant API unreachable | Dispatch and observation pause for that tenant. A cluster outage is never read as a lost Job. |
+| Door base URL missing | Release refuses rather than build a link from an unapproved host. |
+| Storage root missing | A jobs-enabled process refuses to start. |
+| Channel controls unverified | A Controlled start on that channel is refused. Working-file upload is governed by its own required checks and space policy (§7.5). |
+| Class evidence not proven | Placement of agent work and of the level's workloads on that class is refused. Evidence still stale after the re-sign window (§10.3) refuses new starts on the class; running work keeps its placement and the project is not suspended. |
+| Staging full | The TUS receiver refuses new writes; finalizer backlog delays visibility but never writes outside staging. |
+| Sweep late | The scheduler alerts; reconciliation resumes on the next run. |
+| Chain verification fails | The verifier records the failure and alerts on-call. The verdict page shows the chain as failed. Export continues, with the failed range flagged. |
+| Identity provider down | No new sign-ins; running sessions continue until their cookie expires. Platform operators fall back to a two-person emergency credential, used only by platform operators: it is split between two named people, neither can use it alone, and any use alerts on-call and is recorded. |
+| Alerting silent | An independent heartbeat alerts when the alert pipeline stops reporting. |
+| Cluster credential compromised | Revoke through the identity provider and the deployment's key service (Azure Key Vault on Nuvolos-hosted deployments), rotate every key and credential the cluster could read, and declare an incident. A compromised cluster can use workload identity until it is revoked. An organisation manager or the `BREAK_GLASS_REVIEWER` declares the incident. Affected tenants are notified, and their projects are suspended where the incident reaches their data. The hosting operator notifies the organisation within 24 hours of confirming that an incident affects it. The deployment agreement may shorten that period but not lengthen it (04, Incident notice). |
 
-| Failure or limit | Observed behaviour | Evidence |
-| :--- | :--- | :--- |
-| PostgreSQL unavailable | API and workers fail. A transactional audit write aborts the caller's mutation rather than committing without evidence. | `app/core/audit.py:1240-1300` |
-| Redis broker down | Celery enqueue and publish fail. Rate limits fall back to in-process memory. Already-running work is not stopped. | `app/__init__.py:1487-1520`; `app/core/utils.py:1436-1446` |
-| Redis store down | Agent-key cache misses hit the database; a revoked key can remain accepted for up to 60 seconds. Restic migration refuses to claim. Airlock re-issue and probe guards fail open. | `app/core/agent_credentials.py:1-35`; `app/core/airlock/door.py:883-900` |
-| Informer down | Sessions keep running. Run and Job observation is pull-based; a live Job is not declared lost on informer silence. Loss can be delayed by up to two stale windows. | `app/core/runs/job_health.py:1-54`; `app/core/runs/executors.py:495-520` |
-| Tenant API unreachable | Mint and observation fail closed or skip. A cluster outage is not "Job gone". A tenant-class run without `tenant_tcid` refuses `run_tenant_unresolved`. | `app/core/runs/dispatch.py:163-175`; `app/core/runs/job_reconcile.py:1-30` |
-| `AIRLOCK_DOOR_BASE_URL` unset | Release can raise `RuntimeError`. No link is silently built from an unapproved Host. | `app/core/airlock/door.py:114-130` |
-| Output or log root unset | The four boot-checked roots abort a jobs-enabled boot if missing. A missing `JOB_SELECTION_STAGING_ROOT` is not boot-checked; it removes the submit/copy fallback and fails resolution. | `app/core/runs/contract.py:294-298`; `app/core/runs/service.py:990-1002`; `app/core/runs/job_outputs.py:1-70` |
-| Session attestation missing | A Controlled start is refused with `kasmvnc_policy_unverified`; no session starts without the attestation. | `app/core/spawners/kasmvnc_policy.py:502-530` |
-| Egress evidence `OPEN` | Agent placement refuses `profile_not_available`, so batch remains unavailable. Human Controlled sessions depend on the admission profile, not egress proof. | `app/core/tre/egress.py:252-260,640-665`; `app/core/runs/placement.py:1-120` |
-| Placement record undecided | Even a `PROVEN` class refuses agent placement while the pilot is `blocked`/`undecided` or the placement record is absent; the gate returns `placement_undecided`. | `app/core/runs/placement.py:288-308,510-565`; `app/core/tre/readiness/pilot.json` |
-| Job submit project-state bypass | A suspended or closed project can still submit a job while jobs are enabled. `submit_job` enforces the six gates but does not call `assert_protected_work_allowed`. | `app/core/runs/job_service.py:85,828-926`; `app/core/runs/service.py:1386,1422` |
-| Release project-state bypass | Release re-reads tier and request state but not the project-state gate. Close-out blocks `submitted`, `in_review` and `approved` requests, not a `decided` one. | `app/core/airlock/decide.py:516-635`; `app/core/closeout.py:46-49` |
-| Close-out executor without sysadmin | Sessions and applications stop; open runs cannot be cancelled, so the workload check fails and `Closed` is not written. | `app/core/closeout.py:341-370,420-480,860-992` |
-| Close-out residual grants | Organisation roles and human API keys are organisation- or connection-scoped and are reported as residual, not revoked. An organisation-derived data-access row blocks `live_grants`. | `app/core/closeout.py:390-480` |
-| No purge | Airlock and import rows, audit rows and other evidence are not pruned by a job. Tenant `data_retention_period` is unused. | `app/core/tre/retention.py:1-140`; `app/model/tenant.py:43-50` |
-| Delivered copies | A recipient can copy or download. There is no revocation or deletion evidence after delivery. External model providers are outside platform control. | `04_for_compliance_and_legal.md:612-619` |
-| Internet egress | Controlled sessions are not blocked by default. Screenshots, retyping and browser-owned channels remain. | `01_start_here.md:189-198`; `charts/nv-apps/templates/network_policy.yaml:1-40` |
-| Single Redis | Both Redis deployments are single-replica `Recreate`; a restart is a broker or cache outage. | `charts/nv-backend-init/templates/redis-deployment.yaml`; `redis-store-deployment.yaml` |
-| No Kueue | The per-pool cap has no preemption or borrowing. Kueue mode is a bypass seam with no controller installed. | `app/core/runs/job_queue.py:1-120` |
-| TUS staging full | The receiver returns admission or freeze errors. A finalizer backlog delays visibility. There is no unbounded staging write. | `tus_isolation.py:1-40`; `app/core/tus_finalizer.py:1-60` |
-| Audit export not activated | The export CronJob is suspended by default. The tenant has no off-platform copy until configured. | `charts/nv-backend/values.yaml:247-264` |
-| Audit unsigned | Receipts and rows are unsigned. A database-level rewriter can recompute the unkeyed chain. | `04_for_compliance_and_legal.md:207-220` |
-| Operator access | Break-glass is the governed impersonation route, but operators still hold cluster and database access. There is no operator blindness. | `04_for_compliance_and_legal.md:220,448-452` |
-| No production tenant class | Only `C4_kamaji_tenant_sim` exists. A dedicated tenant can be provisioned, but production tenant evidence cannot be signed. | `app/core/tre/roster.py:24-45` |
+## 14. Design boundaries
 
-## 14. North-star end state
+The infrastructure is built for governed research on shared or dedicated
+Kubernetes. It does not provide air-gapped operation, confidential computing,
+remote attestation of workloads, or erasure of copies already delivered to a
+recipient. Platform operators run the infrastructure, and the hosting operator for each deployment is set out in the roles-by-deployment table in 04. Platform operator access to tenant data goes
+through break-glass, which is read and repair only, and through the
+privileged-access register (§7.4): granted on demand, approved by a second
+person (at Enhanced, by the `BREAK_GLASS_REVIEWER` before access, unless the emergency exception in §7.4 applies),
+time-limited, recorded and notified to the tenant. It is controlled, not technically impossible.
+These boundaries hold at every level.
 
-The end state is a coherent infrastructure where every control claim has an enforcing path, a deployment class and signed evidence. It is not a claim about this release. Each row below is **Target** unless it says otherwise.
-
-| Area | Target end state | What must be true first |
-| :--- | :--- | :--- |
-| Protection levels | L2 Locked and L3 Enhanced are real tier values with database CHECK constraints, UI, policy and evidence. L2 is batch-only; L3 adds dedicated placement and per-plane custody. | Add tier values and CHECKs, then a batch-only policy, dual control, contained reviewer sessions and dedicated placement. Today the tier CHECK accepts only `open` and `controlled`. |
-| Researcher batch | Batch is enabled per tenant after `jobs_ready`, with signed class evidence, a decided fresh placement record, agent eligibility, real output and log roots, and a deliberate choice between the database cap and a deployed Kueue queue. | `COMPUTE_JOBS_ENABLED=true`, all class/control cells `PROVEN`, a decided placement record that covers the run and class, every tenant proof, and an operator schedule and monitoring. |
-| Project-state gate at job submit | `submit_job` calls `assert_protected_work_allowed` before any run, spec or Secret exists; a suspended or closed project refuses the submit. | Add the gate to the job submit path and test the refusal envelope; today the six job gates do not include project state. |
-| Project-state gate at release | Release is denied for a suspended or closed project, or the wind-down exception is explicit and documented. | Decide whether `Closed` must refuse release, then call the project gate in `release_request` or record the exception; close-out currently blocks open airlock states, not `decided`. |
-| Network | Controlled and above have default-deny egress with per-project destination policy and a visible grant ledger. Restricted Jobs get declared destinations only. | Implement an egress policy object and enforcement; today the baseline is default-open and the restricted policy is a separate, partial boundary. |
-| Session channels | Every interactive channel has a server-side control or is explicitly declared uncovered; a contained reviewer session exists at L2/L3. | Replace browser-owned clipboard paths or keep them declared; add the contained reviewer session and dual control. |
-| Import intake | A per-request quarantine, configured checks, custodian decision, published read-only dataset version and a read-only mount. | Build the quarantine storage path, check engine, publication and mount; today `assert_intake_available` always refuses. |
-| Output custody | A staging census or declared coverage report, recipient-side evidence and expiry, and a release that can prove what was reviewed. | Add a census/coverage report and recipient evidence; today the manifest is the requester's selection, not a staging census. |
-| Key custody | Per-plane encryption with documented custody, customer-managed keys where the entire in-scope storage set is covered. | Add a per-plane encryption control and full storage coverage; today `master_encryption` is `target_model` and underlying storage encryption is a deployment claim. |
-| Retention | Per-class enforced retention and deletion, backup expiry evidence, airlock and import purges, and a wired tenant retention field. | Add prune jobs and enforcement, then evidence the expiry; today there is no purge and the tenant field has no reader. |
-| Evidence | Signed class snapshots, a production dedicated-tenant class, signed audit checkpoints and an external anchor. | Add the production `kamaji_tenant` class, sign the snapshots, and sign or anchor the chain; today the snapshot is `pending_signoff` and the chain is unkeyed. |
-| Capacity | A real queue with LocalQueue/ClusterQueue objects, borrowing and preemption, chain budgets and RDMA isolation where promised. | Deploy and operate Kueue or an equivalent scheduler; today only the mode strings exist. |
-| Close-out | A governed run-stop authority for the executor, residual-grant handling and complete per-plane evidence. | Give the executor a scoped operator authority or require a sysadmin operator; today a non-sysadmin cannot cancel open runs. |
-| External copies | Recipient-side evidence and expiry, an external-copy inventory and a model-provider policy. | Add recipient evidence, inventory and policy; today there is no revocation or proof of deletion after delivery. |
-| AI mediation | A model endpoint allowlist, prompt and response evidence, and an AI artefact plane if the product promises one. | Add the endpoint policy and evidence store; today an external model call is ordinary egress. |
-| Cross-space transfer | A two-decision source-export and destination-import route. | Implement both decisions and a governed transfer; today transfer into Controlled and copy-out of Controlled are refused. |
-| Operator access | Time-bound, dual-authorised and scoped operator access, with no operator-blindness claim. | Add scoped, expiring operator grants and evidence; today break-glass is partial and infrastructure access remains. |
-
-The north star does not promise air-gapping, confidential computing, remote attestation, complete erasure while a copy exists, or operator blindness. Those limits apply at every level.
-
-## 15. Source anchors
-
-### Platform and models
-
-- `app/model/tenant.py:15-80,96-180` — tenant and tenant roles.
-- `app/model/org.py:7-80` — organisation.
-- `app/model/resource_pool.py:20-60,117-274,390-470` — pool types, hierarchy and mappings.
-- `app/model/space.py:17-39,120-130,188-260,247-280,350-355` — space types, tier, placement and the CHECK.
-- `app/model/instance.py:21-150` — instance.
-- `app/model/node_pool.py:39-140` — node pools.
-- `app/model/tre_closeout_disposition.py:13-34` — the eight close-out planes.
-
-### Control plane and data
-
-- `app/__init__.py:505-579,820-932,1487-1520,1704-1721` — route and auth split, queues, limiter, private API.
-- `app/core/audit.py:1050,1079,1240-1330`; `app/core/audit_chain.py:1-40,219-228` — audit writer, async failure handling and chain.
-- `app/core/tre/sweeps.py:62-262` — sweep registry.
-- `app/core/tre/roster.py:24-45`; `app/core/tre/deployment_limits.py:52-155` — class roster and limit profile.
-- `app/core/tre/egress.py:252-260,640-665`; `app/core/tre/egress_verdicts.json` — egress verdict and placement gate.
-- `go-informer/main.go:46-49,684-745`; `go-informer/jobs.go:1-70` — informer watches and job lane.
-- `app/controller/job_observe_controller.py:1-80` — job observe route.
-- `app/core/runs/executors.py:495-520,757-1035,1011-1020`; `app/core/runs/job_reconcile.py:1-30`; `app/core/runs/job_health.py:1-54` — execution, observation and reconciliation.
-- `app/core/runs/job_service.py:1-80,85,828-926`; `app/core/runs/job_queue.py:1-120`; `app/core/runs/job_target.py:1-80` — job gates, submit and target freezing; submit has no project-state gate.
-- `app/core/runs/job_outputs.py:1-70`; `app/core/runs/job_logs.py:1-60,876-940` — output and log staging.
-- `app/core/runs/placement.py:1-120,288-308,510-565`; `app/core/space_placement.py:1-58`; `app/core/admission.py:357-442` — placement gate (class, eligibility, decided record) and admission.
-- `app/core/tenant_cluster.py:40-50,4241-4360` — bootstrap stages and readiness.
-- `app/core/session.py:185-280,409-430` — session logs and log-store namespace.
-- `app/core/spawners/kasmvnc_policy.py:45-60,78-80,150-187,190-202,400-530` — clipboard policy, per-space ConfigMap, spike and channel attestation.
-- `app/core/spawners/restricted_job.py:1518-2472` — restricted Job builder.
-- `app/core/closeout.py:25-38,341-370,420-480,520-620,860-992` — close-out checks and the closed gate.
-- `app/core/tre/retention.py:1-140`; `app/core/audit_coverage.py:60-230` — retention and coverage.
-
-### Airlocks, identity and audit
-
-- `app/core/airlock/decide.py:1-10,220-320,410-481,520-690` — decision and separate release.
-- `app/core/airlock/access.py:150-230`; `app/core/airlock/checkers.py:129-230,380-470`; `app/core/airlock/door.py:1-130,418-508,540-610,883-900` — authority, checkers, reissue window and door.
-- `app/core/custody/imports.py:699-1036,1408-1418`; `app/core/custody/owner_approval.py:137-208,186-210,327-397,419-507` — import custody, owner approval and the decider/approver SoD block.
-- `app/core/break_glass/service.py:1-30`; `app/core/break_glass/scope.py:70-88`; `app/authentication.py:592-665` — break-glass; the scope check is one `oid`.
-- `app/core/agent_credentials.py:1-60`; `app/core/cookie.py:1-95` — agent keys and proxy cookie.
-- `app/core/audit_export.py:1-60`; `doc/tre/audit-export.md`; `doc/tre/verdict-page.md:1-60` — export and verdict.
-- `doc/tre/readiness/README.md`; `app/core/tre/readiness/pilot.json` — readiness state (`blocked`, placement record `undecided`).
-- `app/controller/airlock_controller.py:1828-1836,2820-2880,3671-3735`; `app/controller/custody_controller.py:806-820` — review/release ordering, reissue and the legacy decide-release alias.
-- `app/core/closeout.py:46-49` — close-out blocks `submitted`, `in_review` and `approved`, not a `decided` request.
-- `app/core/runs/contract.py:294-298`; `app/core/runs/service.py:990-1002` — the four boot-checked roots and the un-boot-checked selection root.
-
-### Charts and deployment
-
-- `charts/nv-backend/values.yaml:26-44,197-264,312-325` — ingress, job storage, audit jobs, replicas.
-- `flask_default_variables.yaml:29-37,90-123,691,745` — airlock windows, session attestations, proxy cookie and job switch.
-- `charts/nv-backend/charts/nv-backend-workers/values.yaml:95-138` — worker queues and replicas.
-- `charts/nv-backend-init/values.yaml:55-62` — informer namespace and secret watch.
-- `charts/nv-apps/templates/network_policy.yaml:1-90` — baseline and restricted network policies.
-- `charts/nv-apps/templates/restricted_profile.yaml:1-120` — restricted service account and VAP.
-- `charts/nv-apps/templates/job_profile.yaml:1-80` — job profile.
-- `cluster-component-installer-tre/docs/tenant-cluster-deployment-steps.md` — tenant ingress and deployment steps.
-
-### Documents
-
-- `01_start_here.md:53-71` — hierarchy and data planes; `73-121` — airlocks; `124-180` — sessions, audit and verdict; `184-207` — levels and break-glass; `219-232` — lifecycle.
-- `02_for_project_teams.md:180-196` — size enablement; `452-484` — close-out.
-- `03_for_researchers.md:36-84` — levels and storage; `115-154` — session controls; `256-309` — batch and output.
-- `04_for_compliance_and_legal.md:14-44` — status and limits; `184-220` — audit; `227-269` — lifecycle and close-out; `448-452` — break-glass; `612-619` — honest limits.
-- `05_glossary.md` — definitions plus deployment status; the deployment profile remains the status authority.
+Residual channels are always listed in §7.5, which also holds the governed routes. Screens can be photographed and content retyped. Where a space allows paste into a session, pasted content enters
+without an import check. Content sent to an approved model provider or egress
+destination is outside platform control once sent; the platform records what
+was sent and where. Name resolution is not a residual channel: at Controlled the resolver answers only for egress-ledger destinations, and at Locked and Enhanced an internal-only resolver refuses and logs external lookups (§7.1). Output sizes, exit state and check outcomes at Locked and Enhanced, and output names when the output-name anonymisation flag is off, reach the researcher before release. Recipients keep the copies delivered to them.

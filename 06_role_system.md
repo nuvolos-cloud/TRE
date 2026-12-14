@@ -1,623 +1,920 @@
 # The role and authority system
 
 This page is the reference for who may act in a Nuvolos Trusted Research
-Environment (TRE), at which scope, and with which authority. It describes the
-roles, capabilities, assignments and decision records that the platform
-enforces, the project-state gate those actions pass through, and the
+Environment (TRE), at which scope, and with which authority. It describes how
+the platform decides every request, the roles and grants it decides from, the
+project-state gate every protected action passes through, and the
 separation-of-duties rules that bind them.
 
-The page is written to stand alone. References such as `[01]` point to the
-sibling guides: [01 Start here](01_start_here.md),
+The page stands alone. References such as `[01]` point to the sibling guides:
+[01 Start here](01_start_here.md),
 [02 For project teams](02_for_project_teams.md),
+[03 For researchers](03_for_researchers.md),
 [04 For compliance and legal](04_for_compliance_and_legal.md) and
-[05 Glossary](05_glossary.md). Companion infrastructure page:
+[05 Glossary](05_glossary.md). The companion infrastructure page is
 [07 Infrastructure](07_infrastructure.md).
 
-## 1. Status and how to read this page
+## 1. How to read this page
 
-### Release availability
+This page describes the authority model as a whole: every protection level,
+every role and every rule. It is the reference that acceptance tests and
+implementation work are measured against.
 
-This release offers **Open (L0)** and **Controlled (L1)** only. **Locked (L2)**
-and **Enhanced (L3)** are target-state: they are not offered, cannot be
-selected, and cannot be stored. Every L2/L3 cell below is a target statement,
-not a shipped capability. The same rule applies to researcher batch mode,
-contained reviewer sessions, L2/L3 dual control, import intake and checks,
-published dataset versions, per-plane key custody and full retention control.
-`[01]` states the release limit; `[02]` and `[04]` repeat it in their own
-sections.
+Five words carry the model. Each means one thing only:
 
-The machine-readable deployment profile records `tiers` as `partial` and both
-`l2_l3` and `batch_mode` as `not_in_release`. A deployment statement is the
-authority for what that deployment actually enforces.
+| Word | Meaning | Example |
+| :--- | :--- | :--- |
+| **Action** | One thing a person or principal can do, at one scope. Named `scope.object.verb`. | `instance.file.upload` |
+| **Role** | A named set of actions at a scope, held by assignment. | Instance `EDITOR` |
+| **Grant** | A named, exact-scope set of actions given to one person, who accepts it. | `RELEASE_AUTHORITY` |
+| **Level policy** | What each protection level allows, per kind of subject (human, service, agent). | Agents may never hold an approve, promote, sign or decide action |
+| **Decision** | A recorded human outcome — approve, return or reject — with a reason and a scope. | A checker's approval of an output request |
 
-### Status labels
+Matrix cells use these values:
 
-| Label | Meaning on this page |
-| :--- | :--- |
-| **Current** | Enforced by shipped backend code at the stated pin, and consistent with the released guides. |
-| **Partial** | A route, table or record exists and is exercised, but the end-to-end capability described for the level is incomplete, deployment-gated, or disabled by default. |
-| **Target** | Target model from `[01]`/`[02]`/`[04]`/`[05]`; no tier, table, route or enforcement exists at this pin. |
-
-A row marked **Current** is current at Open and/or Controlled even when its
-Locked and Enhanced cells are **Target**. A row marked **Partial** has shipped
-evidence for part of the capability. A row marked **Target** has no shipped
-enforcement for the level in question.
-
-### Cell values and evidence
-
-Matrix cells use only these values:
-
-- **Yes** — allowed for that level, subject to the stated scope and state.
-- **No** — refused for that level.
+- **Yes** — allowed at that level, within the stated scope and project state.
+- **No** — refused at that level.
 - **Conditional** — allowed only when the condition in the cell holds.
-- **Target** — target-state only; not offered in this release.
+- **As Open** / **As Controlled** / **As Locked** — the same rule as the named
+  lower level.
+- **—** — the action does not apply at that level.
 
-Code is the enforcement authority. The sibling guides are the user-facing
-contract. Where a guide and code disagree, this page names the disagreement in
-the gap section rather than presenting the guide's wording as enforcement.
-Code references use `BE` for the backend checkout at pin `2cd1210`, `FE` for
-the frontend at pin `28095ac`, and repository-relative paths. Line ranges are
-anchors, not API stability. Design documents are used only for target wording;
-they are not evidence of enforcement.
+## 2. How a request is decided
 
-## 2. Subjects, scopes and authority kinds
+Every request is decided by one authority kernel, in the same order:
+
+```mermaid
+flowchart LR
+    R["Request"] --> A["Route names<br/>exactly one action"]
+    A --> H{"Does the subject hold<br/>the action at this exact scope?"}
+    H -- "no" --> X["Refused"]
+    H -- "yes" --> L{"Level policy allows it<br/>for this subject kind?"}
+    L -- "no" --> X
+    L -- "yes" --> G{"Project-state gate<br/>allows it? (§7)"}
+    G -- "no" --> X
+    G -- "yes" --> S{"Separation-of-duties<br/>checks pass? (§8)"}
+    S -- "no" --> X
+    S -- "yes" --> OK["Allowed and recorded"]
+```
+
+1. **One action per route.** Every route names exactly one action. No route is
+   decided by authentication alone, and no route is left without an action.
+2. **Holders.** The kernel asks whether the subject holds that action at the
+   exact scope. A subject holds an action through any of these sources:
+   - a role (organisation, space, instance, resource pool or TRE role);
+   - an accepted, live grant, including the data-use grant;
+   - an accepted governance duty;
+   - a checker assignment for the request kind;
+   - a sponsor's delegation to an agent, within the agent's mission; an agent run also acts under its sponsor's data-use grants.
+
+   An unknown action, a scope mismatch or a missing holder refuses the
+   request.
+3. **Level policy.** The space's level and the subject's kind (human, service
+   or agent) are checked next. An agent can never hold an approve, promote,
+   sign or decide action, whatever its role or grant says.
+4. **Project state.** Protected actions then pass the project-state gate (§7).
+5. **Separation of duties.** Finally, the decision service applies the
+   person-level rules in §8, such as "a requester never decides their own
+   request".
+
+### The role–action catalogue
+
+One catalogue defines every role and grant as a set of actions. It is the
+single source of truth: the kernel decides from it, the roster explains
+effective access from it, and the documentation is generated from it. Changes
+to the catalogue are reviewed like code and carry a test that proves the route
+behaves as declared.
+
+Rules the catalogue keeps:
+
+- **No hidden inheritance.** Only three ladders exist:
+  - instance `EDITOR` includes `VIEWER`;
+  - organisation `MANAGER` includes `FACULTY`, which includes `AFFILIATED`,
+    which includes `MEMBER`;
+  - `PROJECT_OWNER` includes `PROJECT_MANAGER`.
+
+  No other role includes another. In particular, `DATA_OWNER` does not include
+  `CUSTODIAN`.
+- **Duties stay apart.** `CUSTODIAN` holds no export-approval action.
+  `DATA_OWNER` holds no dataset-version, access or conditions action.
+  `PROJECT_OWNER` and `PROJECT_MANAGER` hold no close-out execution action.
+- **Grant names never appear inside a role**, and no action name contains
+  "manage" or "admin".
+- **Derived authority is explicit.** The three derivations the platform uses
+  (a space admin is an editor at Open; a resource-pool manager covers
+  descendant pools; automatic hand-out at Open, §5.4) are named resolvers in
+  the catalogue, not extra rows.
+
+## 3. Subjects and scopes
 
 ### Subjects
 
-Authority is always attached to a subject, at an exact scope. The subject
-types are not interchangeable.
+Authority is always attached to a subject, at an exact scope. Subject types
+are not interchangeable.
 
-| Subject | What it is | What it may do | Evidence |
-| :--- | :--- | :--- | :--- |
-| **Person** | A live, undeleted human connection (`ucid`) in the tenant. | Hold roles, capabilities and governance assignments; accept grants; make decisions. Every TRE grant target must resolve to a live human tenant member; checkers must be tenant members. | `BE app/core/airlock/checkers.py:165-241`; `BE app/core/authorization/tre_roles.py:760-930` |
-| **Connection** | The authenticated session a person acts through. | Carry the person's authority. When a delegation or impersonation is active, the **effective identity** and the **real actor** are recorded separately. Separation checks test both. | `BE app/core/authorization/separation.py:205-255`; `[04]` audit fields |
-| **Principal** | A non-human workload identity: agent, run principal, service or machine-to-machine (`m2m`). | Act only within the scope and policy of its sponsor or owner. A principal never approves, checks, promotes, signs, releases, decides custody or executes closeout, even if it holds a capability. | `BE app/core/airlock/access.py:33-120`; `BE app/core/closeout.py:460-482`; `[05]` agent, run principal |
-| **Sponsor** | A named human accountable for an agent. | Creates, scopes and revokes the agent. | `BE app/core/airlock/access.py:33-120`; `BE app/core/authorization/separation.py:205-255` |
+| Subject | What it is | What it may do |
+| :--- | :--- | :--- |
+| **Person** | A live human connection in the tenant. | Hold roles, grants and governance duties; accept grants; make decisions. Every TRE role, grant and checker assignment names a live human tenant member, or a guest where Guests below allows it. |
+| **Guest** | A recorded identity for a person outside the tenant, such as a hospital's controller representative, a data provider's custodian or an external checker. | Hold only the roles and duties listed under Guests below; accept them; make the decisions they carry. Never holds data access. |
+| **Connection** | The authenticated session a person acts through. | Carry the person's authority. When a delegation or a platform operator impersonation is active, the platform records the **effective identity** and the **real actor** separately, and every separation check tests both. A **delegation** is a recorded, time-bounded grant by which one person acts for another within a stated scope. **Platform operator impersonation** of a person exists only through break-glass. It is read and repair only and carries no decision power. System flows that act for a person, such as scheduled jobs, run as recorded system principals. |
+| **Principal** | A non-human workload identity: an agent, a run principal, a service or a machine-to-machine (`m2m`) client. | Act only within the scope and policy set by its sponsor or owner. A principal never approves, checks, promotes, signs, releases, decides custody or executes close-out. |
+| **Sponsor** | The named human accountable for an agent. | Create, scope and revoke the agent. |
+
+**Guests.** Some duty holders naturally sit outside the tenant: the
+organisation that owns the data, an external custodian, an outside checker or
+ethics reviewer. They take part as **guests**, not through borrowed tenant
+accounts and not by proxy.
+
+- An organisation manager invites a guest by name and states which role or
+  duty the invitation is for. The guest signs in through federation with
+  their own organisation's identity provider, or through an invited account
+  with MFA. Acceptance is identity-bound, as for any holder.
+- A guest may hold only these: the governance duties (`DPO`,
+  `LEGAL_REVIEWER`, controller representative, information asset owner),
+  `CUSTODIAN`, `AUDITOR`, airlock checker assignments, and the data steward
+  role. A guest never holds an instance role, `BATCH_RESEARCHER`, a data-use
+  grant, `DATA_OWNER`, `PROJECT_OWNER`, `PROJECT_MANAGER`, any grant in §5.4,
+  `BREAK_GLASS_REVIEWER`, or an organisation `MANAGER` role.
+- Guests hold review access and metadata access only, as their role or duty
+  allows (§3 Access categories); never data access.
+- Every record, receipt and roster shows a guest as a guest, with their home
+  organisation. Separation rules treat a guest as a separate person like any
+  other; the same person cannot also hold a tenant account in the same
+  organisation.
+- A guest's access ends when the role or duty ends, and in any case after 12
+  months unless an organisation manager renews it; it is included in every
+  access review.
 
 ### Scopes
 
-Every role, capability and assignment is exact-scope. A role at one scope
-never satisfies a predicate at another scope.
+Every role, grant and assignment is exact-scope. A role at one scope never
+satisfies a check at another scope.
 
 | Scope | What it contains | Authority boundary |
 | :--- | :--- | :--- |
-| **Platform** | The deployment and its operator surfaces. | `User.is_sysadmin` is an operator flag, not a tenant role. It reaches internal routes, grant/revoke authority, platform audit, checker assignment and break-glass; it is never checker eligibility and never a tenant data grant. |
-| **Organisation** | The administrative container for a customer. | Org roles administer the organisation. They do not approve dataset access, and they do not become space or instance roles. `AUDITOR`/`GUARDIAN` and `ORG_OVERSIGHT` are org-scoped TRE or governance assignments. |
-| **Space** | One project or one dataset space. A TRE project is one space; a dataset space is a curated data asset, not a working environment. | The space carries the protection level. Space roles and space capabilities are exact-space. `DATA_OWNER`, `CUSTODIAN`, `PROJECT_OWNER`, `PROJECT_MANAGER`, `RELEASE_AUTHORITY`, `CLOSEOUT_EXECUTOR`, `MEMBERSHIP_ADMIN`, `WORKSPACE_LIFECYCLE` and `ROSTER_VIEW` resolve here; `RESOURCE_ADMIN` is exact space or organisation. |
-| **Instance** | A work area inside a space, holding files and applications. | Instance `EDITOR`, `VIEWER` and `OBSERVER` control work in that instance. An instance is not a security boundary and never approves data or output. |
-| **Resource pool** | The resource and budget container for compute. | Resource-pool `MANAGER` administers the pool and may read pool job inventory. It gains no project data access. |
+| **Platform** | The deployment and its platform operator surfaces. | The platform operator flag (stored as `is_sysadmin`) marks platform staff; it is not a tenant role. A platform operator runs the infrastructure and takes no tenant governance decision. Inside a tenant it performs only the closed list of acts in §5.1, each with a named route, a record in the tenant's trail and a tenant notice. The flag never makes a person checker-eligible, never grants a tenant governance role, grant or duty (except the onboarding and recovery acts and the platform-scope grants in §5.1 items 1 and 2), and never grants tenant data. |
+| **Tenant** | The customer under contract, represented by its account resource pool and the pools beneath it. | The resource pool is the contract object. Pool mappings decide which organisations and spaces belong to a tenant. A **tenant member** is a person with an active role in an organisation or space mapped to the tenant's pools. Tenant-level actions belong to the manager of the root resource pool; there are no separate tenant roles. Audit and evidence reads follow pool mappings and never cross tenants. |
+| **Organisation** | The administrative container for a customer. | Organisation roles administer the organisation. They do not approve dataset access and do not become space or instance roles. `AUDITOR` and `BREAK_GLASS_REVIEWER` are scoped to an organisation or a resource pool; `ORG_OVERSIGHT` is organisation-scoped. |
+| **Space** | One project or one dataset space. A TRE project is one space; a dataset space is a curated data asset, not a working environment. | The space carries the protection level. Space-scoped TRE roles and grants resolve here. |
+| **Instance** | A work area inside a space, holding files and applications. | Instance `EDITOR` and `VIEWER` control work in that instance. An instance is not a security boundary and never approves data or output. |
+| **Resource pool** | The contract, resource and budget container. | Resource-pool `MANAGER` administers the pool's resources, budgets, node pools and job inventory. It gives no project data access. |
 
 Data decisions have their own scopes: a dataset version, a request
-fingerprint, a data plane, a recipient and a close-out disposition row. A
-role at org or space scope never substitutes for a decision at data scope.
+fingerprint, a data plane, a recipient and a close-out disposition row. A role
+at organisation or space scope never substitutes for a decision at data scope.
 
-### Role, capability and decision
+### Access categories
 
-| Authority kind | What it is | What it does not do | Evidence |
-| :--- | :--- | :--- | :--- |
-| **Role** | An assignment kind at an exact scope: legacy org role, explicit space administrator, instance role, resource-pool manager, or one of six scoped TRE roles (`AUDITOR`, `GUARDIAN`, `DATA_OWNER`, `CUSTODIAN`, `PROJECT_OWNER`, `PROJECT_MANAGER`). | A role is not another role. A TRE role never satisfies a legacy org `MANAGER` or explicit space `SPACE_ADMIN` check. Holding an admin or oversight role is not data access. | `BE app/model/tre_role.py:28-41,64-70`; `BE app/core/authorization/tre_roles.py:505-560`; `BE app/core/authorization/space_roles.py:187-210` |
-| **Capability** | A named, exact-scope authority: `MEMBERSHIP_ADMIN`, `WORKSPACE_LIFECYCLE`, `ROSTER_VIEW`, `RESOURCE_ADMIN`, `RELEASE_AUTHORITY`, `CLOSEOUT_EXECUTOR`, `LEGAL_METADATA_READ` or `ORG_OVERSIGHT`. | A capability never resolves to an instance editor role or to dataset access. It is not minted by holding a title. New rows are pending until the named holder accepts. | `BE app/core/authorization/capabilities.py:25-68,370-430` |
-| **Decision** | A recorded human outcome: approve, return for changes or reject, with a reason and scope. | A decision does not create legal authority, does not prove the decision was lawful, and does not by itself release anything. | `[04]` lifecycle and request states; `[05]` decision |
-| **Checker assignment** | A space-scoped duty row naming a human to review one request kind. It is not a TRE role. | Assignment does not make an ineligible person eligible, does not grant release authority and does not grant data access outside the review view. | `BE app/core/airlock/checkers.py:165-330,551-581`; `[05]` checker |
+Three terms have one meaning each on this page and in the glossary.
+
+- **Data access** is reading or working with project data in an instance or a
+  job. Only the data-use grant gives it, together with an instance role or
+  `BATCH_RESEARCHER`.
+- **Review access** is recorded sight of the content under review, bound to one
+  request. It is held by an assigned checker, a job-input checker or a custodian
+  reviewing a quarantine. It is not data access and needs no data-use grant.
+- **Metadata** is records that hold no data content: identifiers, roles,
+  decisions, times, sizes and fingerprints. File names, prompts, responses and
+  log text are content, except platform-assigned output names shown to a researcher while the output-name flag is on (§6.4). Decision notes (who, what, when, outcome and reason) are
+metadata; their text is stored outside audit rows, with a reference and checksum in the row, and is scanned before it is saved. A note that quotes data is content and is redacted from metadata
+views.
+
+Model-gateway records and session logs are project data, so their content needs
+a data-use grant. Auditors and owners without a grant see metadata only. Command
+runs need a data-use grant. A command run is a one-off, non-interactive command a person submits to run in a project instance; its output and exit status are kept in a run record. Agent runs act under the sponsor's data-use grants
+and stop when those lapse.
 
 ### The separation in one picture
 
 ```mermaid
 flowchart TB
     P["Person or workload principal"] --> S["Exact scope"]
-    S --> R["Role: assignment kind"]
-    S --> C["Capability: named authority"]
+    S --> R["Role: set of actions"]
+    S --> C["Grant: accepted set of actions"]
     S --> K["Checker assignment: review duty"]
     R --> A["Permitted action"]
     C --> A
     K --> D["Human disclosure decision"]
-    D -->|"canonical: separate authority"| L["Separate release authority"]
+    D -->|"always a separate act"| L["Release by data owner<br/>or data-owner-backed authority"]
     L --> T["Delivery to named recipient"]
     W["Agent, run or service"] --> A
     W -.->|"never decides"| D
 ```
 
-The diagram makes three separations explicit: a capability is not data
-access, a canonical checker decision does not release, and a workload
-principal never decides. The legacy `decision=release` alias is the narrow
-exception: it approves and releases in one transaction only when the caller
-also holds release authority.
+Three separations hold everywhere: no role or grant other than the data-use
+grant gives data access, a checker decision does not release, and a workload
+principal never decides. Review access is not data access (see Access
+categories).
 
-## 3. Protection levels
+## 4. Protection levels
 
-Each level adds controls to the one below it. This release offers Open and
-Controlled only; the Locked and Enhanced columns are target-state. Open is
-ordinary Nuvolos and is not a TRE; it is listed to show the boundary. `[01]`
-gives the full level table; the summary here is the role-relevant part.
+Each level adds controls to the one below it. Open is ordinary Nuvolos and is
+not a TRE; it is listed to show the boundary. `[01]` gives the full level
+table; the summary here is the role-relevant part.
 
-| Level | Status | Intended mode | Sessions and data paths | Outputs and imports | Agents and network |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Open (L0)** | **Current** | Ordinary Nuvolos, no TRE assurance. | Ordinary interactive sessions; a space administrator inherits editor rights. | Ordinary downloads, links and exports; no TRE airlock. | Ordinary platform egress and agent use, with no TRE assurance. |
-| **Controlled (L1)** | **Current** | Interactive research with governed import and export. | Covered applications through the remote-desktop sidecar; explicit instance roles; no editor derivation from a space-admin row. | Output airlock with a frozen manifest, one assigned checker, data-owner source approval and recipient-bound delivery (email/OTP-bound external, identity-bound internal). Import is an evidence-only custody record over an existing snapshot. | Agents with their own identity and a named sponsor; outbound internet is not blocked by default; an approved-destination policy is target-state. |
-| **Locked (L2)** | **Target** | Batch-only analysis of sensitive data. | No interactive researcher session; contained reviewer session for checkers only. | Import airlock with data-owner approval; two independent checkers who both approve; neither releases. | No direct internet and no outside model or API calls; no runtime agents; AI/ML batch jobs where approved software permits. |
-| **Enhanced (L3)** | **Target** | Locked plus dedicated placement and tighter operations. | As Locked. | As Locked, with separate custodian and data-owner import decisions and tighter release disposition. | As Locked, with dedicated deployment and tighter operator access. |
+| Level | Intended mode | Sessions and data paths | Outputs and imports | Agents, AI and network |
+| :--- | :--- | :--- | :--- | :--- |
+| **Open (L0)** | Ordinary Nuvolos, no TRE assurance. | Ordinary interactive sessions. A space administrator holds editor rights. | Ordinary downloads, links and exports. No TRE airlock. | Ordinary egress and agent use. |
+| **Controlled (L1)** | Interactive research with governed import and export. | Applications delivered through the remote-desktop sidecar on channels with server-side controls. Multi-factor sign-in. Personal API keys are refused on TRE routes unless minted from an MFA sign-in, and live at most 12 hours; a federated sign-in with no MFA assertion is stepped up to platform MFA or refused. Explicit instance roles plus a data-use grant; a space-admin row grants nothing beyond Open. | Output airlock with a frozen manifest, one assigned checker, data-owner source approval and recipient-bound delivery. Import airlock with quarantine, checks and a custody decision. | Agents with their own identity and a named sponsor. Default-deny egress with a per-project list of approved destinations; the resolver resolves egress-ledger destinations only. No package installs or interactive environment builds over the network: environments are built in Open and enter as images (§6.4). Model calls go through the platform model gateway to approved providers. |
+| **Locked (L2)** | Batch-only analysis of sensitive data. | No interactive researcher session. Researchers hold `BATCH_RESEARCHER` and work through jobs. Checkers review in a contained reviewer session. | Import airlock with new-dataset admission by the data owner, for a dataset new to the project. Two independent checkers who must both approve; neither releases. Whole job-input approval. | No direct internet and no outside model or API calls. An internal-only DNS resolver and a closed list of job-reachable platform APIs, none returning free text to the researcher. No runtime agents. Approved, pinned software only, including AI and ML batch jobs where the approved software permits. |
+| **Enhanced (L3)** | Locked plus a dedicated deployment and tighter operations. | As Locked. | As Locked, with the custodian's import decision and the data owner's new-dataset admission, by two different people. | As Locked, on a dedicated deployment with per-plane documented custody, tighter platform operator access and technical administration separated from project management. |
 
-### What the release can store
+### How levels are stored and changed
 
-The ladder is design intent, not a selectable setting in this release:
-
-- `SpaceTier` has two values, `OPEN` and `CONTROLLED`; the database CHECK
-  accepts only `open` and `controlled`; the capability matrix `TIERS` has two
-  entries; the frontend renders only those two. `BE app/model/space.py:120-135`;
-  `BE migrations/versions/nv2026110202_space_tier.py:48-53`;
-  `BE app/core/capability_matrix.py:37`; `FE src/utils/spaceTier.js:1-60`.
-- `locked` and `sealed` are internal target names only. The user-facing names
-  are **Locked (L2)** and **Enhanced (L3)**. Neither name is a database value.
-- A level goes up with re-approval. It never goes down in place. A move down
+- A space stores its level as one of `open`, `controlled`, `locked` or
+  `sealed`. The user-facing names are **Open (L0)**, **Controlled (L1)**,
+  **Locked (L2)** and **Enhanced (L3)**.
+- The level applies to every instance, workload and data path in the space.
+- A level goes up with re-approval, or by an emergency level raise (§6.2). It
+  never goes down in place: a move down
   needs a new space at the lower level and a governed migration of approved
-  material only. `[01]` limits; `[02]` change a project's level.
-- A deployment must not claim L2/L3 role behaviour until the tier exists, a
-  deliberate migration adds its matrix rows and readiness gate, and the
-  deployment profile records the capability. Until then, every L2/L3 row on
-  this page is a specification.
+  material only, through the release route in which a statistical check's exception applies (§6.3). [02] explains how a project's level is changed.
+- Open, Controlled and Locked run on any cluster class whose evidence covers the level; Locked adds
+  isolated storage. Enhanced is the only level that needs a **dedicated
+  deployment**: a complete, separate Nuvolos installation with its own
+  cluster, API, database and audit store. Raising a project to Enhanced moves
+  it to a dedicated deployment through a governed migration; dataset spaces follow a separate migration procedure.
+- A deployment offers a level once the cluster class that serves it has
+  signed-off evidence for that level's controls. See
+  [07 Infrastructure](07_infrastructure.md) §10.
 
-## 4. Role catalogue
+## 5. Role and grant catalogue
 
-The catalogue distinguishes legacy and platform assignments, scoped TRE roles,
-governance assignments, checker assignments, workload principals and
-capabilities. A person may hold several, but each is evaluated on its own and
-the stricter rule applies to every sensitive action.
+A person may hold several roles, grants and duties. Each is evaluated on its
+own, and the stricter rule applies to every sensitive action. The "Guide name"
+column gives the name used in guides 01 to 05 where it differs.
 
-### 4.1 Legacy and platform roles
+### 5.1 Organisation, platform and workspace roles
 
-| Role or assignment | Scope | Granted by | Authority actually enforced | Status | Evidence |
+| Role | Scope | Guide name | Granted by | Authority |
+| :--- | :--- | :--- | :--- | :--- |
+| **Platform operator** | Platform | Platform operator | Operator flag (`is_sysadmin`), set through the platform operator process | Employed by the hosting operator named in the deployment agreement, and runs the infrastructure. Takes no tenant governance decision. Inside a tenant, performs only the closed list below, each with a named route, a record in the tenant's trail and a tenant notice. Never checker-eligible; never a receipt reader. |
+| **Organisation `MANAGER`** | Organisation | Organisation manager | Organisation-role grant; the first manager is set by the platform operator at onboarding, and a replacement by recovery (§9) | Organisation administration; TRE role and grant administration; project, level and close-out approval; audit and governance reads; checker assignment; declaring an incident; organisation job inventory. Never holds `ORG_OVERSIGHT` in the same organisation where any space is at Controlled or above (invariant 27). |
+| **Organisation `FACULTY` / `AFFILIATED` / `MEMBER`** | Organisation | — | Organisation-role grant | Membership of the organisation. `MANAGER` or `FACULTY` may create a space. At Open, `FACULTY` receives `ROSTER_VIEW` on research spaces. No data access on its own. |
+| **Space `SPACE_ADMIN`** | Space | Space administrator | Space-role grant | At Open: editor rights and the Open administration bundle. At Controlled and above: no authority. Membership, lifecycle, checker assignment, deletion and custody work belong to named grants and TRE roles. |
+| **Instance `EDITOR`** | Instance | — | Instance-role grant or accepted invitation | Start applications; write, upload, copy and clone files; submit runs and jobs. At Controlled, it works together with a data-use grant. Not held by researchers at Locked and Enhanced. |
+| **Instance `VIEWER`** | Instance | — | Instance-role grant or accepted invitation | Read access. Never a write or checker authority. |
+| **`OBSERVER`** | Dataset space | — | Granted on a dataset space | Sees the dataset's root README and can request a viewer role. Nothing else: no file listing, download or table read. Exists only in dataset spaces. |
+| **Resource-pool `MANAGER`** | Resource pool | Resource-pool manager | Platform operator grant at pool creation, pool invitation, or account-manager grant | Resource administration for the pool: budgets, limits, node pools, space mappings, reporting, users and job inventory. Holds no disclosure ceiling: the organisation's ceiling of model providers and egress destinations is set by `ORG_OVERSIGHT`, which is held apart from the organisation manager role wherever the organisation has a space at Controlled or above (invariant 27). The manager of the root pool holds the tenant's tenant-level actions. Managers of an ancestor pool inherit. No project data access. |
+| **Account manager** | Platform | — | Platform operator grant through the governed platform grant route | Funds and administers the billing account or wallet: account and wallet surfaces, and resource-pool manager grants within the account. Sets no budgets or limits; the resource-pool manager does. |
+| **Image manager** | Global, organisation or space | — | Global scope: platform operator grant. Organisation and space scope: appointed by the organisation manager at TRE levels. Scope-checked against the image catalogue | Image catalogue and image links within the covered scope; the security decision on software and image requests at Controlled and above. No data access. |
+
+**Platform operator acts inside a tenant.** When the real actor holds the
+platform operator flag, the kernel refuses every decide, approve, release,
+grant, checker-assignment and receipt-read action, including while acting
+through break-glass impersonation. Break-glass is read and repair only. The
+closed list of platform operator acts inside a tenant is:
+
+1. Onboarding bootstrap and manager recovery: create the organisation and its
+   first organisation manager, or a new one when no live manager remains, under
+   the recovery safeguards in §9.
+2. Platform-scope grants: the account manager; a resource-pool manager when a
+   pool is created; the image manager at global scope. At TRE levels the
+   organisation manager appoints organisation- and space-scoped image managers.
+3. Pause automated work.
+4. Emergency level raise, under §6.2.
+5. Disposition attestation at close-out, under §7.4.
+6. Software and image decisions at Open only.
+7. Use of the two-person emergency credential during an identity-provider
+   outage.
+8. Requesting break-glass and privileged-access grants, and countersigning another
+   platform operator's request on the operations plane.
+9. **Protective freeze**, when the platform detects a compromise: two platform
+   operators freeze a project or a whole tenant. The freeze stops running
+   work, revokes live delivery links and applies the preservation hold (§7.3).
+   The tenant is notified at once. It lifts after 24 hours unless the tenant
+   declares an incident, in which case the project stays suspended as an
+   incident suspension. It carries no decision power and no data access.
+
+Item 8 is an operations-plane act, not a tenant action, so the kernel refusal above
+does not apply to it. A countersign never replaces a tenant approval: at Enhanced,
+and at Locked where the tenant has opted in, the `BREAK_GLASS_REVIEWER` approves
+break-glass before access, except under the Enhanced emergency exception (§6.5, invariant 26).
+
+### 5.2 TRE roles and governance duties
+
+| Role | Scope | Guide name | Granted by | What it decides or does | What it never does |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Platform sysadmin** | Platform | `User.is_sysadmin` operator flag; no tenant-facing grant route | Internal tier routes; TRE role grants/revokes; platform audit view; checker **assignment** authority; break-glass; not a checker eligibility source; receipts deliberately exclude sysadmin | **Current** | `BE app/core/authorization/tre_roles.py:519-560`; `BE app/core/airlock/checkers.py:165-241,551-581`; `BE app/core/airlock/access.py:285-305` |
-| **Organisation `MANAGER`** | Organisation | Legacy `org_role` row | Legacy org-role writes; TRE role and capability grants; project, tier and closeout approval; audit and governance reads; checker assignment; many stored procedures treat it as substitution authority | **Current** | `BE app/core/authorization/tre_roles.py:505-535`; `BE app/core/authorization/project_authority.py:219-345`; `BE app/core/airlock/checkers.py:551-581` |
-| **Organisation `FACULTY` / `AFFILIATED` / `MEMBER`** | Organisation | Legacy `org_role` row | Not labels only: accepted by `/orgs/<oid>/jobs` routes; `MANAGER` or `FACULTY` may create a space through `POST /orgs/<oid>/spaces`; `FACULTY` receives `ROSTER_VIEW` on research-space fan-out; manager fan-out receives the data-free capability set. No data access by itself. | **Current** | `BE app/controller/org_controller.py:1249-1259`; `BE app/controller/jobs_controller.py:49-56,96-310`; `BE app/core/authorization/capabilities.py:99-112` |
-| **Space `SPACE_ADMIN`** (explicit row) | Space | Legacy space-role assignment | Open only: confers editor and the open admin bundle. At Controlled: not editor and not membership/lifecycle authority, but retains residual administrative reach: project/roster read, checker assignment, closeout delete and custody-import creation. | **Partial** | `BE app/core/authorization/space_roles.py:187-210,234-260`; `BE app/core/authorization/tre_roles.py:415-499`; `BE app/core/authorization/project_authority.py:169-188,277-303`; `BE app/core/authorization/roster.py:110-140`; `BE app/core/custody/common.py:482-523` |
-| **Instance `EDITOR`** | Instance | Instance-role route or invitation | Start applications; file write, upload, copy and clone; human run and job submit. Required at every TRE level for interactive write. | **Current** | `BE app/model/instance_role.py`; `BE app/core/runs/job_service.py:414-447`; `BE app/core/tre/gates.py:22-53` |
-| **Instance `VIEWER` / `OBSERVER`** | Instance | Instance-role route or invitation | Read access. Not a write or checker authority. | **Current** | `BE app/model/instance_role.py`; `BE app/core/airlock/checkers.py:165-241` |
-| **Resource-pool `MANAGER`** | Resource pool | Sysadmin direct grant, pool invitation, or account-manager shortcut | Pool reporting, users, invitations, resource administration within the pool and pool job inventory (`GET /resource_pools/<rpid>/jobs`). Inherited ancestor managers resolve. | **Current** | `BE app/core/authorization/resource_pool.py:428-470`; `BE app/controller/jobs_controller.py:366-375` |
-| **Account manager** | Platform | `AccountManagerRole` row; no production writer route found | Account surfaces and the resource-pool shortcut. | **Partial** | `BE app/core/authorization/account_manager.py:9-18,52-59`; `BE app/core/test_utils.py:121` |
-| **Image manager** | Global, organisation or space | Sysadmin `POST /image_manager_roles`; catalogue coverage checked | Image catalogue and link administration within the covered scope. No data access. Backend only; no frontend. | **Current** | `BE app/controller/image_controller.py:265-310,1020-1068` |
+| **`AUDITOR`** | Organisation or resource pool | Auditor | Organisation manager; holder accepts | Read-only metadata within its scope: audit, governance, roster and request metadata, never content. | Edit, decide, gain data access or review the break-glass ledger. |
+| **`BREAK_GLASS_REVIEWER`** | Organisation or resource pool | Customer-designated incident or security contact | Organisation manager; mandatory at Enhanced; holder accepts | As `AUDITOR`, plus review of the break-glass ledger, acknowledgements and contests. Receives break-glass notices; where none is nominated, notices go to organisation managers. Declares an incident, which suspends the affected project automatically. That is a protective act, not a decision about the project or its data, and the reviewer takes no other decision about projects or data. At Enhanced it approves platform operator access before it starts, except under the Enhanced emergency exception (§6.5), and signs an attestation of receipt on the evidence record as third signatory: it confirms the tenant received and reviewed the record, not that the controls were verified. Dedicated deployments can add independent assurance by an assessor the customer chooses, shown on the verdict page. At every level it can end a live platform operator grant. | Edit records, decide projects or data, or gain data access. Not the DPO. |
+| **`DATA_OWNER`** | Space | Data owner | Organisation manager; holder accepts | Source approval for export, bound to the exact request fingerprint; new-dataset admission for a dataset new to the project, before its first mount and before any data-use grant there (§7.5); set the output-name anonymisation flag for the space (on by default at Locked and Enhanced); nominate `RELEASE_AUTHORITY` as a delegate; set the uninspectable-output policy and the disclosure thresholds (floor 10, raised but never lowered); give the approval for a statistical exception on a request held in `in_review` (§8); add extra output checks; approve model providers and egress destinations with the project owner and a third person (§6.3); request a level raise; read the project record (metadata only). | Decide dataset access, set dataset conditions or approve dataset versions; approve their own request; source-approve an export they requested. |
+| **`CUSTODIAN`** | Space | Data custodian | Organisation manager; holder accepts; an organisation manager holds it only through the small-team route (§7.8) | Import decision, after viewing the check results, checksums and quarantined files (§6.3); approval of each dataset version, which publishes it in the dataset space as one event; add dataset-specific import checks; custody record keeping; signing each close-out disposition row and the key disposition with the platform operator, before approval; request a level raise. | Source-approve an export; decide an import or approve a version they requested or created. |
+| **`DATA_STEWARD`** | Dataset space | Data steward | Organisation manager; holder accepts | Submits import requests into the dataset space, including the first import of a dataset; the custodian then decides each import (§6.3). | Decide an import, approve a version, admit a dataset or source-approve an export; never the custodian who decides the import it submitted. |
+| **`PROJECT_OWNER`** | Space | Project owner | Grant or nomination; holder accepts | Everything `PROJECT_MANAGER` does, and is accountable for access reviews; approve project, level and close-out as an independent project approver (§8); approve a person for a data-use grant (a sole owner who is also a researcher does so only through the small-team route, §7.8); switch on pay-as-you-go for a space; nominate a `PROJECT_MANAGER`; propose the uninspectable-output policy; approve model providers and egress destinations with the data owner, and with a third person for the conditions leg (§6.3). An owner nomination carries a recorded oversight basis. | Approve their own request, access or export; execute close-out. |
+| **`PROJECT_MANAGER`** | Space | Project manager | Grant or nomination; holder accepts | Write, submit and suspend the project; perform access reviews; resume it once an independent project approver has recorded a resume decision and the resume precondition for the trigger holds (§7.3); request close-out; read the project record (metadata only) and, with `ROSTER_VIEW`, its roster. | Approve, invite or change roles on its own authority; widen its own scope; execute close-out. |
+| **`BATCH_RESEARCHER`** | Space, at Locked and Enhanced | Researcher at Locked or Enhanced | `MEMBERSHIP_ADMIN` or organisation manager, through invitation; holder accepts; works together with a data-use grant | Submit, read, list and cancel jobs; submit code in a `job_input` request, the only route for code; submit import and output requests; promote exact outputs by the name shown (platform-assigned while the output-name flag is on) into project files, still without reading them; read run records, including the job's disclosure report, and platform status lines; see the names and sizes of files in a job's output area, to choose what to stage. | Read or write project files; start a session; see file content before release. |
+| **Governance `DPO` / `LEGAL_REVIEWER`** | Organisation, or an exact space for project duties | DPO; legal reviewer | Nominated by an organisation manager; identity-bound acceptance; time-bounded | Acceptance activates `LEGAL_METADATA_READ` at the scope. A space-scoped legal reviewer records the project legal checkpoint and the close-out legal disposition where organisation or project policy requires them. | Access data; approve a project, import, export, level change or close-out; stand in for a legal decision process. |
+| **Governance `ORG_OVERSIGHT`** | Organisation | Organisational oversight | Nomination plus identity-bound acceptance | Activates `ORG_OVERSIGHT`: project, level and close-out approval within the organisation; legal metadata read at the owning organisation. Held apart from the organisation manager role wherever the organisation has a space at Controlled or above (invariant 27). | Read audit or governance evidence; edit records; decide outside its organisation; hold an organisation `MANAGER` role in the same organisation where any space is at Controlled or above. |
+| **Governance controller representative** | Organisation or dataset space | Controller representative | Nominated by an organisation manager; identity-bound acceptance | Agrees a project's access to a dataset. The agreement is a recorded decision bound to the dataset, the project and the purpose. Where the information asset owner's conditions do not already permit a model provider or destination, the controller representative's recorded authorisation is the third leg (§6.3). | Set conditions; approve versions; access data on the strength of the duty. |
+| **Governance information asset owner** | Dataset space | Information asset owner | Nominated by an organisation manager; identity-bound acceptance | Sets, changes and revokes the conditions that apply to a dataset and its versions. Conditions exist before the first mount; "no conditions" is a recorded choice. A change or revocation notifies the data owner and suspends dependent data-use grants until the controller representative agrees again, and freezes the affected instances until the custodian has reviewed them. Conditions may permit a model provider or destination (§6.3). | Agree access; approve versions; access data on the strength of the duty. |
 
-### 4.2 Scoped TRE and governance roles
+### 5.3 Checker assignment and workload principals
 
-| Role | Scope | Granted by | What it decides or does | What it never does | Status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TRE `AUDITOR` / `GUARDIAN`** | Organisation | Explicit org-scoped TRE grant; holder acceptance required | Read-only tenant evidence: audit, governance, roster and request metadata; `GUARDIAN` only for break-glass ledger review. | Edit, decide, or gain data access. An `AUDITOR` does not review the break-glass ledger; a `GUARDIAN` is not the DPO. | **Current** | `BE app/model/tre_role.py:28-41,64-70`; `BE app/core/authorization/audit_viewer.py:62-91`; `BE app/core/authorization/roster.py:110-170`; `BE app/core/break_glass/tenant_ledger.py:454-469` |
-| **TRE `DATA_OWNER`** | Space | Explicit space-scoped TRE grant; holder acceptance required | Source approval for export bound to the exact request fingerprint; dataset-version approve, conditions and revoke; may nominate `RELEASE_AUTHORITY`; set the uninspectable-release policy; tier request; project read. | Approve their own request; source-approve an export they requested; approve a dataset version they created. | **Current** | `BE app/core/custody/owner_approval.py:326-390`; `BE app/core/custody/dataset_versions.py:510-530`; `BE app/core/authorization/project_authority.py:472-484`; `BE app/controller/space_controller.py:2306-2330` |
-| **TRE `CUSTODIAN`** | Space | Explicit space-scoped TRE grant; holder acceptance required | Import custody decision; custody writer; tier request. | Occupy the export source-approval slot or the dataset-version approval slot; decide an import they requested. | **Current** | `BE app/core/custody/imports.py:993-1023`; `BE app/core/custody/owner_approval.py:326-350`; `BE app/core/custody/dataset_versions.py:510-530` |
-| **TRE `PROJECT_OWNER`** | Space | Explicit grant or nomination; holder acceptance required | Project write, submit and closeout request; project, tier and closeout approval when not requester; nominate a `PROJECT_MANAGER`; set the uninspectable-release policy; project read. Owner nomination needs a recorded oversight basis. | Approve their own request; approve their own access or export. | **Current** | `BE app/core/authorization/project_authority.py:206-275,472-503`; `BE app/core/project_lifecycle.py:1731-1807,1981-2131` |
-| **TRE `PROJECT_MANAGER`** | Space | Explicit grant or nomination; holder acceptance required | Project write, submit, suspend, resume and closeout request. | Approve, invite or change roles on its own authority; widen its own scope. | **Current** | `BE app/core/authorization/project_authority.py:206-233`; `BE app/core/project_lifecycle.py:1522-1535,1981-2131` |
-| **Governance `DPO` / `LEGAL_REVIEWER`** | Organisation, or an exact space/project scope for non-oversight duties | Nomination by an organisation manager or sysadmin; identity-bound holder acceptance; time-bounded | Acceptance activates `LEGAL_METADATA_READ` at the scope. A space-scoped legal reviewer records the project `legal_condition` and closeout `closeout_legal` decisions where deployment policy requires it (default off); an org-scoped assignment grants org metadata read, not checkpoint recording. Metadata only. | Access data; approve a project, import, export, tier or closeout; substitute for a legal decision engine. | **Current** | `BE app/core/authorization/tre_roles.py:44-56,1320-1480`; `BE app/controller/space_controller.py:3028-3065`; `BE app/core/project_lifecycle.py:1205-1215` |
-| **Governance `ORG_OVERSIGHT`** | Organisation; deployment-wide duty | Nomination plus identity-bound acceptance | Activates `ORG_OVERSIGHT`: project, tier and closeout approval within the org; legal metadata read when at the owning org. | Read audit or governance evidence; edit records; decide outside the assigned scope. | **Current** | `BE app/core/authorization/tre_roles.py:44-56,1130-1190`; `BE app/core/authorization/project_authority.py:88-150,219-275`; `BE app/core/authorization/audit_viewer.py:44-103` |
+| Subject | Scope | How created | Authority | Limits |
+| :--- | :--- | :--- | :--- | :--- |
+| **Airlock checker** | Space assignment for one request kind | Assigned by a `MEMBERSHIP_ADMIN` or organisation manager; a holder of `EDITOR` or `BATCH_RESEARCHER` in the space assigns checkers only through the small-team route (§7.8) | Claim, review, reassign and decide requests of the assigned kind. | Must be a live human tenant member with an active space or organisation role. Cannot be the requester, author, submitter, sponsor, run principal or a machine. An assigner never assigns themselves. At Locked and above, each output request has two distinct checkers. |
+| **Agent principal and sponsor** | Agent, with a named human sponsor | Created by the sponsor | Submit runs, jobs, output requests and import requests where policy allows. The sponsor is accountable for the agent. Agent runs act under the sponsor's data-use grants and stop when those lapse. | An agent never approves, checks, promotes, signs, releases or acts as custodian. A sponsor never checks its agent's output. Agents run at Open and Controlled only. Agent keys at Controlled live at most 12 hours, minted from the sponsor's MFA sign-in. When an agent makes a request, its sponsor counts as the requester. |
+| **Run principal, service, `m2m`** | Workload or machine | Workload identity issued by the platform | Decides nothing. | Refused at every airlock, custody, close-out and role decision surface. A run principal is a protected identity in checker separation. |
 
-### 4.3 Checker assignment and workload principals
+### 5.4 Grants
 
-| Subject | Scope | How created | Authority | Limits | Status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Airlock checker** | Space assignment, not a TRE role | `MEMBERSHIP_ADMIN`, organisation `MANAGER`, explicit space-admin row, or sysadmin; assignment is direct and not acceptance-gated | Review, claim, reassign and decide one airlock request kind. | Eligibility requires an active space or organisation role in the tenant; the sysadmin flag is not eligibility. Cannot be author, submitter, sponsor, run principal or machine. An assigner may not assign their own person. | **Current** | `BE app/core/airlock/checkers.py:165-330,551-581`; `BE app/core/airlock/sod.py:181-216` |
-| **Agent principal / sponsor** | Agent, with a named human sponsor | Agent creation by the sponsor | The agent can submit output, import and job requests where policy allows. The sponsor is accountable for the agent. | The agent never approves, checks, promotes, signs, releases or acts as custodian. A sponsor cannot check its agent's output. | **Current** | `BE app/core/airlock/access.py:33-120`; `BE app/core/authorization/separation.py:205-255`; `BE app/core/runs/job_service.py:462-500` |
-| **Run principal / service / m2m** | Workload or machine | Workload identity | Decides nothing. May be refused at airlock, custody, closeout and role surfaces. | A run principal is a protected identity in checker separation. A machine cannot execute closeout or make an airlock decision or release. | **Current** | `BE app/core/airlock/sod.py:58-138,181-216`; `BE app/core/closeout.py:460-482` |
+A grant is a named, exact-scope set of actions given to one person. Grants
+never give data access, except the data-use grant, which exists for exactly
+that purpose. Review access comes from a checker assignment or a custodian's
+quarantine duty, bound to one request; it is not a grant.
 
-### 4.4 Capabilities
+| Grant | Scope | Guide name | How granted | What it buys |
+| :--- | :--- | :--- | :--- | :--- |
+| **`MEMBERSHIP_ADMIN`** | Exact space | Membership administrator | Open: space creation set and automatic hand-out to organisation managers. Controlled and above: named grant, accepted | Membership, invitations and role changes; checker assignment. |
+| **`WORKSPACE_LIFECYCLE`** | Exact space | Workspace administrator | Open: space creation set and automatic hand-out to organisation managers. Controlled and above: named grant, accepted | Empty-instance creation and lifecycle. |
+| **`ROSTER_VIEW`** | Exact space | — | Open: space creation set and automatic hand-out to `FACULTY`. Controlled and above: named grant, accepted | Redacted roster and effective-access read, including organisation roles that grant access. |
+| **`RELEASE_AUTHORITY`** | Exact space | Release delegate | Nominated by a live human `DATA_OWNER` of the same space; holder accepts | Performs the release act for checker-approved output, only with a current source approval by the data owner that matches the request fingerprint. |
+| **`CLOSEOUT_EXECUTOR`** | Exact space | — | Granted by an organisation manager or exact-space `MEMBERSHIP_ADMIN`; holder accepts | Human-only close-out execution: revoke access, stop sessions and runs in the space, record the checks, delete the closed space. Never the close-out decider; never a grant manager. The grant lasts until deletion and is the last revocation (§7.4). |
+| **`LEGAL_METADATA_READ`** | Exact organisation or space | — | Acceptance of a `DPO` or `LEGAL_REVIEWER` duty | Agreement and request metadata. Recording a legal checkpoint needs the exact-space grant. Never bytes or audit rows. |
+| **`ORG_OVERSIGHT`** | Exact organisation | — | Acceptance of an `ORG_OVERSIGHT` duty | Organisation oversight; project, level and close-out approval; sets the organisation's ceiling of model providers and egress destinations; legal metadata at the owning organisation. Held apart from the organisation manager role wherever the organisation has a space at Controlled or above (invariant 27). Never an audit reader. |
+| **Data-use grant** | Person, project and dataset | — | Issued by the platform in an `active` project once the controller representative has agreed the project's access, the project owner has approved the person and every training or eligibility condition is met (or, through the small-team route, the sole owner approves their own grant, §7.8) | Data access to that dataset within the project, through the person's instance role or `BATCH_RESEARCHER` role. At Locked and Enhanced the data-use grant lets the person's approved jobs read the dataset; the person never reads content before release. Lapses as soon as any of its conditions lapses. |
 
-Capabilities are exact-scope authority, never data access. The current kernel
-has eight values. Only two can be minted through the generic space capability
-route; the others come from space creation, fan-out, governance acceptance,
-migration or the organisation-manager predicate.
+Resource administration is the resource-pool `MANAGER` role (§5.1). There is
+no separate resource-administration grant. At Enhanced, the guides'
+"technical administrator" is a person holding `WORKSPACE_LIFECYCLE` or
+resource-pool `MANAGER` for the project.
 
-| Capability | Scope | How granted | What it buys | Status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`MEMBERSHIP_ADMIN`** | Exact space | Research-space creation set; organisation-manager fan-out; legacy migration. Not minted by the generic space route. | Membership, invitations and role changes; checker assignment. | **Current** | `BE app/core/authorization/capabilities.py:41-68`; `BE app/core/authorization/tre_roles.py:415-445` |
-| **`WORKSPACE_LIFECYCLE`** | Exact space | Research-space creation set; organisation-manager substitution. Not minted by the generic space route. | Empty-instance creation and lifecycle. | **Current** | `BE app/core/authorization/capabilities.py:41-68`; `BE app/core/authorization/tre_roles.py:441-488` |
-| **`ROSTER_VIEW`** | Exact space | Research-space creation set; `FACULTY` fan-out. Not minted by the generic space route. | Redacted roster and effective-access read, including organisation roles that grant access only. | **Current** | `BE app/core/authorization/capabilities.py:99-112`; `BE app/core/authorization/roster.py:110-170` |
-| **`RESOURCE_ADMIN`** | Exact space or organisation | Migration, backfill or organisation-manager substitution. Not minted by the generic space route. | Resource administration within the approved envelope. | **Current** | `BE app/core/authorization/tre_roles.py:473-496`; `BE app/core/authorization/capabilities.py:41-58` |
-| **`RELEASE_AUTHORITY`** | Exact space only | Generic `POST /spaces/<sid>/capabilities`; nominator must be a live human `DATA_OWNER` at the same space; holder accepts; self-grant refused. | Release of checker-approved output, only with a current data-owner approval matching the request fingerprint. | **Current** | `BE app/controller/space_controller.py:2469-2520`; `BE app/core/airlock/access.py:165-235`; `BE app/core/airlock/decide.py:242-305` |
-| **`CLOSEOUT_EXECUTOR`** | Exact space | Generic `POST /spaces/<sid>/capabilities` by an organisation manager or exact-space `MEMBERSHIP_ADMIN`; holder accepts; self-grant refused. | Human-only closeout execution and delete authority. Cannot be the closeout decider or manage grants. | **Current** | `BE app/core/authorization/capabilities.py:41-58`; `BE app/controller/space_controller.py:2469-2520`; `BE app/core/closeout.py:460-482` |
-| **`LEGAL_METADATA_READ`** | Exact organisation or space | Governance-assignment acceptance (`DPO` or `LEGAL_REVIEWER`). Not minted by the generic space route. | Agreement and request metadata. Legal checkpoint recording is exact-space only; an org-scope grant reads metadata but records no checkpoint. Never bytes or audit rows. | **Current** | `BE app/core/authorization/tre_roles.py:44-56,1320-1480`; `BE app/core/authorization/project_authority.py:94-129,506-519` |
-| **`ORG_OVERSIGHT`** | Exact organisation | Governance-assignment acceptance. Not minted by the generic space route. | Organisation oversight, project/tier/closeout approval, and legal metadata at the owning org. Not an audit viewer. | **Current** | `BE app/core/authorization/tre_roles.py:44-56,1130-1190`; `BE app/core/authorization/project_authority.py:88-150,219-275` |
+Rules that apply to every grant:
 
-Grant facts that apply to every capability:
+- **Automatic hand-out at Open only.** At Open, the creator of a research
+  space receives the **space creation set** (`MEMBERSHIP_ADMIN`,
+  `WORKSPACE_LIFECYCLE` and `ROSTER_VIEW` for that space), and some grants
+  are handed out automatically by role, as listed above. At Controlled and above, every grant
+  goes to a named person and is **pending** until that person accepts. An
+  unaccepted grant never authorises.
+- No grant other than the data-use grant gives data access, and no grant
+  makes its holder an instance editor. Review access is never a grant.
+- `RELEASE_AUTHORITY` is valid only when its nominator was a live human
+  `DATA_OWNER` of the same space. It exists at space scope only; release
+  authority is never delegated at organisation scope.
+- Self-grant is refused at person level, including through a second login or
+  an impersonated session. The target is always a live human tenant member.
+- A grant past its end date stops authorising at that moment, and an expiry
+  sweep marks it expired.
 
-- New grants are **pending** until the named holder accepts. An unaccepted row
-  never authorizes. `BE app/core/authorization/capabilities.py:370-430`.
-- A capability never resolves to an instance editor and never grants dataset
-  access. `BE app/core/authorization/capabilities.py:25-68`.
-- `RELEASE_AUTHORITY` is valid only when the nominator was a live human
-  `DATA_OWNER` at the same space. An admin-minted or pre-existing row that
-  lacks that basis is invalid. `BE app/core/airlock/access.py:165-235`;
-  `BE app/core/airlock/decide.py:242-305`.
-- No organisation-scope `RELEASE_AUTHORITY` is honoured. `_release_authority_scopes()`
-  returns space scopes only, and `release_grant_has_data_owner_basis()` rejects
-  non-space rows. `BE app/core/airlock/access.py:200-235`.
-- Self-grant is refused at person level, including a second login or an
-  impersonated session. The target must be a live human tenant member.
-  `BE app/core/authorization/tre_roles.py:760-930,1380-1430`;
-  `BE app/controller/space_controller.py:2495-2520`.
+## 6. What each level allows
 
-## 5. Capability matrices
+Each matrix reads across the four levels. These matrices are the level policy
+applied to the role and grant catalogue.
 
-Each matrix reads across the four levels. Row status describes the strongest
-shipped evidence: **Current** for Open and/or Controlled, **Partial** for a
-shipped record whose end-to-end level capability is incomplete, and **Target**
-for a capability with no enforcement at this pin. Locked and Enhanced cells
-are target statements regardless of row status. Instance write and upload,
-TRE role/capability/governance administration, and software, network, key and
-deployment controls are covered in §3, §4, §6 and §8 rather than as separate
-four-level rows.
+### 6.1 Membership and access administration
 
-### 5.1 Membership and access administration
+| Action | Open (L0) | Controlled (L1) | Locked (L2) | Enhanced (L3) |
+| :--- | :--- | :--- | :--- | :--- |
+| Read instance content | **Yes** — viewer or editor; a space admin is an editor | **Yes** — explicit viewer or editor role plus a data-use grant | **Conditional** — no researcher reads files; `BATCH_RESEARCHER` sees run records, status lines, output names (platform-assigned while the output-name flag is on) and sizes; checkers have review access inside the contained reviewer session | **As Locked** |
+| Create an empty instance | **Yes** — space admin, `WORKSPACE_LIFECYCLE` or organisation manager | **Conditional** — `WORKSPACE_LIFECYCLE` or organisation manager; allowed before activation (§7.2) | **As Controlled** | **Conditional** — `WORKSPACE_LIFECYCLE` held by someone who is not the project owner or manager |
+| Invite a person and record acceptance | **Yes** — space admin, `MEMBERSHIP_ADMIN` or organisation manager | **Conditional** — `MEMBERSHIP_ADMIN` or organisation manager; identity-bound acceptance; allowed before activation, pending until the project is `active` (§7.2) | **As Controlled** | **Conditional** — as Controlled; a grant that widens access needs a second authorisation |
+| Change or revoke a space or instance role | **Yes** — space admin, `MEMBERSHIP_ADMIN` or organisation manager | **Conditional** — `MEMBERSHIP_ADMIN` or organisation manager, through the same governed path for granting and revoking; revocation lists every derived role and grant for itemised decision | **As Controlled** | **Conditional** — as Controlled; widening needs a second authorisation |
+| View roster and effective access | **Yes** — space admin, `ROSTER_VIEW`, organisation manager, `AUDITOR` or `BREAK_GLASS_REVIEWER` | **Conditional** — `ROSTER_VIEW`, organisation manager, `AUDITOR`, `BREAK_GLASS_REVIEWER` or a live space TRE role | **As Controlled** | **As Controlled** |
+| Assign checkers | **Yes** — `MEMBERSHIP_ADMIN` or organisation manager; never self | **Conditional** — the same assigners, and no holder of `EDITOR` or `BATCH_RESEARCHER` in the space outside the small-team route (§7.8); one eligible checker per request kind; allowed before activation (§7.2) | **Conditional** — the same assigners, with the same limit; two distinct eligible checkers per output request | **As Locked** |
+| Resource-pool administration | **Yes** — resource-pool `MANAGER` | **Yes** — resource-pool `MANAGER` | **Yes** — resource-pool `MANAGER` | **Conditional** — resource-pool `MANAGER` who is not the project owner or manager |
+| Image catalogue administration | **Conditional** — image manager within scope | **Conditional** — image manager within scope; the image digest of every session and job is recorded | **Conditional** — as Controlled; only approved, pinned images run | **As Locked** |
+| Account and wallet management | **Conditional** — account manager | **Conditional** — account manager | **Conditional** — account manager | **Conditional** — account manager |
 
-| Action or boundary | Open (L0) | Controlled (L1) | Locked (L2) target | Enhanced (L3) target | Row status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Read instance content | **Yes** — explicit viewer/observer, or editor derived from the space-admin row | **Yes** — explicit viewer/observer; no editor derivation from the space-admin row | **Target** — no researcher interactive session; checker read in a contained session | **Target** — as Locked | **Current** | `BE app/core/authorization/space_roles.py:187-210`; `BE app/core/tre/gates.py:22-53`; `[01]` levels |
-| Create an empty instance | **Yes** — space-admin row, `WORKSPACE_LIFECYCLE` or organisation manager | **Conditional** — `WORKSPACE_LIFECYCLE` or organisation manager; space-admin row excluded | **Target** — bounded technical administration | **Target** — bounded technical administration, separated from project management | **Current** | `BE app/core/authorization/tre_roles.py:441-499`; `[02]` permissions matrix |
-| Invite a person and record acceptance | **Yes** — space-admin row, `MEMBERSHIP_ADMIN` or organisation manager | **Conditional** — `MEMBERSHIP_ADMIN` or organisation manager; space-admin row excluded; identity-bound acceptance | **Target** — bounded membership administration | **Target** — as Locked; proposed widening grants need a second authorization | **Current** | `BE app/core/authorization/tre_roles.py:415-445`; `[02]` invitation lifecycle |
-| Change or revoke a space or instance role | **Yes** — space-admin row, `MEMBERSHIP_ADMIN` or organisation manager | **Conditional** — `MEMBERSHIP_ADMIN` or organisation manager; invitation flow; explicit role discovery on revocation | **Target** — bounded role administration | **Target** — as Locked | **Current** | `BE app/core/authorization/tre_roles.py:409-438`; `BE app/core/authorization/space_roles.py:234-260`; `[04]` effective access |
-| View roster and effective access | **Yes** — space-admin row, `ROSTER_VIEW`, organisation manager/auditor/guardian or sysadmin | **Conditional** — `ROSTER_VIEW`, organisation manager/auditor/guardian, or a live space TRE role; the space-admin row retains a residual roster read | **Target** — as Controlled, with tighter evidence | **Target** — as Locked | **Current** | `BE app/core/authorization/roster.py:110-170`; `BE app/core/authorization/project_authority.py:169-188`; `[02]` review access |
-| Assign one checker | **Yes** — `MEMBERSHIP_ADMIN`, organisation manager, explicit space-admin row or sysadmin; not self | **Conditional** — the same assigners; eligibility is live tenant membership, not the operator flag; not self | **Target** — assignment of two distinct checkers | **Target** — as Locked | **Current** | `BE app/core/airlock/checkers.py:165-330,551-581`; `[02]` checker independence |
-| Two-checker dual control | **No** — not a TRE level | **No** — one decision per request | **Target** — two independent checkers, both approve; one approval releases nothing | **Target** — as Locked | **Target** | `[02]` L1 vs L2/L3; `[05]` checker |
-| Resource-pool administration | **Yes** — resource-pool `MANAGER`; pool job inventory is live | **Yes** — resource-pool `MANAGER`; pool job inventory is live | **Target** — pool administration and inventory | **Target** — as Locked | **Current** | `BE app/core/authorization/resource_pool.py:428-470`; `BE app/controller/jobs_controller.py:366-384` |
-| Image catalogue administration | **Conditional** — sysadmin grant, scope-checked | **Conditional** — sysadmin grant, scope-checked | **Target** — as Controlled | **Target** — as Locked | **Current** | `BE app/controller/image_controller.py:265-310,1020-1068` |
-| Account and wallet management | **Conditional** — account-manager row | **Conditional** — account-manager row; no production writer route found | **Target** — same, with a governed grant route | **Target** — as Locked | **Partial** | `BE app/core/authorization/account_manager.py:9-18,52-59`; `BE app/core/test_utils.py:121` |
-| Space-admin catch-all at a TRE level | **Yes** — full open admin bundle, including editor | **Conditional** — no editor and no membership/lifecycle authority; residual project/roster read, checker assignment, closeout delete and custody-import creation | **Target** — retired or explicitly bounded | **Target** — as Locked, without residual data-adjacent authority | **Partial** | `BE app/core/authorization/space_roles.py:187-210`; `BE app/core/airlock/checkers.py:551-581`; `BE app/core/authorization/project_authority.py:169-188,277-303`; `BE app/core/custody/common.py:482-523` |
+### 6.2 Project lifecycle and governance
 
-The last row is the honest limit of the current Controlled model. The explicit
-space-admin row is not "administrative history only": it keeps several
-administrative paths. They are listed here rather than hidden. A deployment
-that claims the row is fully retired must remove those predicates or record
-the residual as an accepted gap.
+| Action | Open (L0) | Controlled (L1) | Locked (L2) | Enhanced (L3) |
+| :--- | :--- | :--- | :--- | :--- |
+| Create a project space and bootstrap its project record | **Yes** — space creation: organisation `MANAGER` or `FACULTY`; bootstrap: `PROJECT_OWNER`, `ORG_OVERSIGHT` or organisation manager | **Yes** — the same split; creating the space grants no project-data access | **Yes** — as Controlled, on a cluster class whose evidence covers Locked | **Yes** — as Locked, on a dedicated deployment |
+| Map a space to an account or wallet | **Conditional** — two recorded decisions: a project-side resource decision and a pool-side funding decision; outside the seven governance gates; allowed before activation (§7.2) | As Open | As Open | As Open |
+| Edit purpose and terms; submit the project | **Yes** — `PROJECT_OWNER`, `PROJECT_MANAGER` or organisation manager | **Yes** — the same writers; edits before submission, submission only from `draft` | **As Controlled** | **As Controlled** |
+| Approve or reject project activation | **Yes** — an independent project approver (§8) | **Yes** — the same independent project approver; purpose, owner, agreement, dataset and readiness decisions recorded | **As Controlled**, plus the data owner's new-dataset admission of each dataset new to the project (§7.5) | **As Locked** |
+| Suspend or resume a project | **Yes** — project writer or organisation manager, or automatically on any trigger in §7.3; suspend from `active`; resume from `suspended` with a recorded decision by an independent project approver (§8), once the precondition for the trigger holds (§7.3) | **As Open** | **As Open** | **As Open** |
+| Nominate and accept a project owner or manager | **Yes** — `PROJECT_OWNER` or `ORG_OVERSIGHT` nominates; the named holder accepts; an owner nomination carries an oversight basis | **As Open** | **As Open** | **Conditional** — as Open; the nominee holds no technical administration in the same project |
+| Record a project's data agreement version and its signatories | **Yes** — a project writer or organisation manager records it; append-only version record | **Yes** — as Open; a change on a submitted or active project reopens review | **As Controlled** | **As Controlled** |
+| Request a level raise | **Yes** — project owner, project manager, data owner, custodian or organisation manager; project `submitted` or `active` | **Yes** — the same requesters; raise to Locked | **Yes** — the same requesters; raise to Enhanced | **No** — top level |
+| Decide a level raise | **Conditional** — an independent project approver (§8), never the requester; project `active`; re-attestation and a security decision first; each standing export arrangement is re-approved under the new level or ends (§7.6) | **As Open** | **Conditional** — as Open, plus a governed migration to a dedicated deployment | — |
+| Emergency level raise | **Conditional** — a platform operator creates it, from Open to Controlled, on the same cluster class, for a space with a project record that is not `draft`, and refused on a `draft` project; a distinct, named second approver confirms it on the same guarded route; the tenant is notified. It lasts 72 hours. If no ordinary level decision confirms it by then, the level holds and the project suspends. The confirming ordinary level decision can be taken while the project is `suspended`. | **Conditional** — as Open, from Controlled to Locked | **No** — never raised from Locked; Enhanced is never an emergency target | **No** — top level |
+| Record a legal checkpoint or DPO advice | **Yes** — exact-space `LEGAL_METADATA_READ`, where organisation or project policy asks for it | **As Open** | **Yes** — as Open; a legal checkpoint recorded where policy requires one | **As Locked** |
+| Request close-out | **Yes** — a project writer, from `active` or `suspended`, also under an expired or terminated agreement; records one disposition per close-out plane and a key disposition, which the custodian and the platform operator sign before approval. Requesting close-out is not a protected action, so a suspended project can request it; it is refused while any output request is pending, so every output request is submitted first | **As Open** | **Yes** — as Open; owner and data-owner dispositions recorded, and a close-out legal disposition where policy requires one | **As Locked** |
+| Approve close-out | **Yes** — an independent project approver (§8), not the requester; all eight plane rows and the key disposition present and signed; the wind-down condition recorded; a close-out legal disposition where policy requires one | **As Open** | **As Open** | **Conditional** — as Open, plus a second authorisation by another independent project approver |
+| Execute close-out | **Yes** — human `CLOSEOUT_EXECUTOR`, not the decider; revokes space roles, data-bearing grants and scoped agent keys, leaving its own grant to be revoked last at deletion; stops sessions and runs; never cleans up a shared-mode home folder; reports organisation-scoped residual access; records each check. The custodian and the platform operator sign each plane's disposition row and the key disposition before approval (§7.4) | **As Open** | **As Open** | **As Open** |
+| Delete a closed space | **Conditional** — `CLOSEOUT_EXECUTOR`, not the decider; project `closed` and close-out executed. A space with no project record is deleted as ordinary Nuvolos | **Conditional** — `CLOSEOUT_EXECUTOR`, not the decider; project `closed` and close-out executed | **As Controlled** | **As Controlled** |
+| Switch on pay-as-you-go for a space | **Conditional** — the project owner decides | As Open | As Open | As Open |
+| Declare an incident | **Yes** — an organisation manager or the `BREAK_GLASS_REVIEWER`; a declared incident suspends the project (§7.3); declared during a protective freeze, it keeps the project suspended as an incident suspension (§5.1 item 9) | As Open | As Open | As Open |
+| Give the second authorisation | — | — | — | **Conditional** — an independent project approver other than the first decider, wherever Enhanced requires a second authorisation |
 
-### 5.2 Project lifecycle and governance
+### 6.3 Data ingress, egress and copies
 
-| Action or boundary | Open (L0) | Controlled (L1) | Locked (L2) target | Enhanced (L3) target | Row status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Create and bootstrap a project space | **Yes** — create a space: organisation `MANAGER` or `FACULTY`; bootstrap the project record: live `PROJECT_OWNER`, `ORG_OVERSIGHT`, organisation manager or sysadmin | **Yes** — the same split: creation is `MANAGER`/`FACULTY`; bootstrap is the project approver; creating the space grants no project-data access | **Target** — profile constraints apply | **Target** — as Locked | **Current** | `BE app/controller/org_controller.py:1249-1259`; `BE app/controller/space_controller.py:2846-2861`; `BE app/core/authorization/project_authority.py:219-239,628-642`; `[02]` set up a project |
-| Edit purpose and terms; submit the project | **Yes** — `PROJECT_OWNER` or `PROJECT_MANAGER`; organisation manager or sysadmin | **Yes** — the same writers; edit before submission, submit only from `draft` | **Target** — same, with L2/L3 profile constraints | **Target** — as Locked | **Current** | `BE app/core/authorization/project_authority.py:206-275`; `[04]` project lifecycle |
-| Approve or reject project activation | **Yes** — live `PROJECT_OWNER` who is not the submitter, `ORG_OVERSIGHT`, organisation manager or sysadmin | **Yes** — the same independent approver; purpose, owner, agreement, dataset and readiness decisions required | **Target** — same independence | **Target** — as Locked | **Current** | `BE app/core/project_lifecycle.py:1276-1425`; `[02]` deployed approval |
-| Suspend or resume a project | **Yes** — project writer, organisation manager or sysadmin; suspend only from `active`; resume from `suspended` only with a recorded independent `resume` decision | **Yes** — the same authorities and conditions; the writer executes the recorded `resume` decision | **Target** — same | **Target** — as Locked | **Current** | `BE app/core/project_lifecycle.py:1522-1535,1981-2131`; `[04]` lifecycle states |
-| Nominate and accept a project owner or manager | **Yes** — `PROJECT_OWNER` or `ORG_OVERSIGHT` nominates; the named holder accepts; owner nomination needs an oversight basis | **Yes** — the same nomination and acceptance; the title alone creates no release authority | **Target** — same, with L3 separation of technical administration | **Target** — as Locked | **Current** | `BE app/core/project_lifecycle.py:1731-1807`; `[04]` roles and SoD |
-| Record an agreement version and signatory | **Yes** — authorised recorder; append-only version row | **Yes** — the same; a change on a submitted or active project reopens review | **Target** — same, with deployment legal policy | **Target** — as Locked | **Current** | `[04]` agreements and signatories |
-| Request a tier raise | **Yes** — project owner, manager, data owner, custodian, space-admin row or organisation manager; project must be `submitted` or `active` | **No** — a controlled space is already the top offered level; L2/L3 request is target-only | **Target** — raise from Controlled with re-attestation and security decisions | **Target** — as Locked, with placement confirmation | **Current** | `BE app/core/tier_requests.py:70-73,307-360`; `[02]` change a project's level |
-| Decide a tier raise | **Conditional** — only for an `active` project; requester cannot decide; re-attestation, security and standing-export preflight first | **No** — no L2/L3 target exists in the schema | **Target** — project approver or `WORKSPACE_LIFECYCLE` holder | **Target** — as Locked | **Current** | `BE app/core/tier_requests.py:650-675,760-830`; `[04]` governance gates |
-| Emergency tier change | **Conditional** — create is sysadmin-only through the internal/CLI route and requires an `active` project; distinct named second approver; approve requires the named second approver and has no route-level sysadmin guard; expiry | **No** — an already controlled space is refused; emergency raises an Open space only | **Target** — same, tightened | **Target** — scoped and dual-authorised | **Partial** | `BE app/controller/space_controller.py:4150-4174,4191-4215`; `BE app/core/tier_requests.py:413-419,627-633`; `[04]` break-glass limits |
-| Record a legal checkpoint or DPO advice | **Yes** — checkpoint recording requires exact-space `LEGAL_METADATA_READ`; an org-scope grant reads metadata only; bounded advice; where deployment policy requires it, default off | **Yes** — the same; a space-scoped legal reviewer records legal and closeout-legal decisions where policy requires it | **Target** — legal disposition decisions where policy requires | **Target** — as Locked | **Current** | `BE app/core/authorization/project_authority.py:94-129,506-519`; `BE app/core/project_lifecycle.py:1205-1215`; `[04]` duties |
-| Request close-out | **Yes** — a project writer; the same close-out record; no tier gate; project `active` or `suspended` and an effective agreement | **Yes** — project writer, from `active` or `suspended`, records a per-plane disposition and requests close-out; no tier gate | **Target** — owner/data-owner/legal dispositions | **Target** — as Locked | **Current** | `BE app/core/project_lifecycle.py:1981-2052`; `[02]` close out a project |
-| Approve close-out | **Yes** — distinct project approver, not the requester; all eight disposition rows required; legal review when deployment policy requires it | **Yes** — a distinct project approver, not the requester; approval refused until all eight disposition rows exist and, when `TRE_CLOSEOUT_LEGAL_REVIEW_REQUIRED` is on, a satisfying `closeout_legal` decision | **Target** — owner/data-owner/legal disposition decisions | **Target** — as Locked | **Current** | `BE app/core/project_lifecycle.py:2055-2147,1205-1215`; `[04]` close-out dispositions |
-| Execute close-out | **Yes** — human `CLOSEOUT_EXECUTOR`, not the decider; revokes space-scoped role and data-bearing capability grants and scoped agent keys; reports organisation roles, human API keys and retained governance grants as residual evidence; stops applications/sessions; open runs stop only with operator/sysadmin authority, otherwise the workload check fails and the project stays `closing`; records checks | **Yes** — human `CLOSEOUT_EXECUTOR`, not the decider; the same scoped revocation, residual reporting and run-stop condition | **Target** — same human-only execution | **Target** — as Locked | **Current** | `BE app/core/closeout.py:341-366,369-405,407-443,460-482,636-655,814-837,860-940`; `[02]` close out |
-| Delete a closed space | **Conditional** — if a project row exists (every bootstrapped research space), project `closed`, close-out state `approved` and phase `executed`; only a no-project Open space is deletable on authority alone; space-admin row or `CLOSEOUT_EXECUTOR` | **Conditional** — project `closed`, close-out state `approved` and phase `executed`; space-admin row or `CLOSEOUT_EXECUTOR`; delete actor cannot be the decider | **Target** — same, with L2/L3 disposition | **Target** — as Locked | **Current** | `BE app/core/authorization/project_authority.py:277-303`; `BE app/core/project_lifecycle.py:2235-2286,2322-2377`; `BE app/core/org.py:769-780`; `[02]` close out |
+| Action | Open (L0) | Controlled (L1) | Locked (L2) | Enhanced (L3) |
+| :--- | :--- | :--- | :--- | :--- |
+| Upload a working file into an instance | **Yes** — instance `EDITOR` | **Yes** — instance `EDITOR`, through the working-file upload lane only: required automated checks (malware scan, file-type allow-list, and a direct-identifier scan for tabular files; anything else is refused and goes through the import airlock), recorded in the audit trail, under the space's policy: `block` turns the lane off, `limit` (default) applies the 100 MiB per-file cap, and `allow` applies the deployment's maximum file size; under either, tabular files are capped at 10 MiB each. Uploaded files are project files, and reading them needs an instance role and a data-use grant. A tabular upload declares its purpose. Keeping direct identifiers out of a tabular file is a user obligation, which the direct-identifier scan backs by detection. Data that is a dataset enters through the import airlock. | **No** — data enters through the import airlock | **As Locked** |
+| Submit an import request | **No** — ordinary platform routes | **Yes** — a project member or agent, in an `active` project, and a dataset space's `DATA_STEWARD` for its import; the source lands in a per-request quarantine | **Yes** — a project member, including `BATCH_RESEARCHER` | **As Locked** |
+| Run import checks | **No** | **Yes** — the configured checks run on the quarantined bytes; a failed or missing required check blocks approval | **As Controlled** | **As Controlled** |
+| Decide an import | **No** | **Conditional** — `CUSTODIAN` who is not the requester or the data steward who submitted the import; never a machine | **Conditional** — as Controlled; the data owner's new-dataset admission for a dataset new to the project is a separate act, needed before its first mount | **Conditional** — the `CUSTODIAN`'s import decision and the `DATA_OWNER`'s new-dataset admission, by two different people |
+| View quarantined files | **No** — no import airlock | **Yes** — `CUSTODIAN` reviewing an import sees the check results and checksums and opens the files read-only in the quarantine viewer | **Conditional** — `CUSTODIAN` reviewing an import sees the check results and checksums and opens the files only inside a contained review session, as checkers do | **As Locked** |
+| Publish and mount imported data | **No** | **Yes** — the custodian's approval publishes an immutable dataset version; a project mounts it read-only in an `active` project, once the controller representative has agreed its access | **Conditional** — the custodian's approval publishes the version in the dataset space as one event; for a dataset new to the project, the data owner's new-dataset admission is given per project before its first mount and before any data-use grant there; conditions exist before the first mount | **As Locked** |
+| Approve a dataset version | **No** | **Conditional** — `CUSTODIAN`; never the creator, the requester or a machine | **As Controlled** | **As Locked** |
+| Set dataset conditions | **No** | **Conditional** — the dataset's information asset owner; conditions exist before the first mount, and "no conditions" is a recorded choice | **As Controlled** | **As Locked** |
+| Agree a project's access to a dataset | **No** — ordinary dataset sharing | **Conditional** — the dataset's controller representative; a recorded decision bound to dataset, project and purpose | **As Controlled** | **As Controlled** |
+| Issue a data-use grant to a person | **No** — ordinary sharing | **Conditional** — per person, project and dataset; requires the controller representative's agreement, the project owner's approval of the person and every training or eligibility condition (or, through the small-team route, the sole owner's approval of their own grant, §7.8) | **As Controlled** | **As Controlled** |
+| Approve a model provider or egress destination | **No** — ordinary egress | **Conditional** — each ledger entry needs three people: the project's `DATA_OWNER` and `PROJECT_OWNER`, who are two different people, and a third person who holds the information asset owner's conditions that permit it or gives the controller representative's recorded authorisation. The ceiling is set by `ORG_OVERSIGHT`, which is held apart from the organisation manager role wherever the organisation has a space at Controlled or above (invariant 27). External model providers are off by default for any project whose recorded attribute "holds personal data" is yes, which is the default until the controller representative sets it at set-up | **No** — no outside egress | **As Locked** |
+| Submit an output request | **No** — ordinary downloads and links | **Conditional** — a project member or an agent stages exact files; the platform freezes a manifest with checksums, runs the checks and produces a staging coverage report; submission releases nothing; an unselected staged file never blocks and is never released | **Conditional** — `BATCH_RESEARCHER` stages selected files from a job's output area by the name shown (platform-assigned while the output-name flag is on) | **As Locked** |
+| Source-approve an export | **No** | **Conditional** — exact-space `DATA_OWNER`; approval bound to the exact request fingerprint | **As Controlled** | **As Controlled** |
+| Record the checker decision | **No** | **Conditional** — one assigned, eligible, independent checker, holding review access to read-only inline content | **Conditional** — two assigned, eligible, independent checkers; both approve; one approval releases nothing; a disagreement returns or rejects | **As Locked** |
+| Release and deliver approved output | **No** | **Conditional** — the approving data owner or a data-owner-backed `RELEASE_AUTHORITY`; current source approval bound to the request fingerprint; no held check (a malware, secret, integrity or file-type failure, or a required check that did not run); a failed statistical check releases only once the request has left `in_review` with the checker's rationale and the data owner's approval recorded (§8); no coverage gap; never the requester; a checker who releases is never also the source approver; single-use recipient-bound delivery link; an external recipient's one-time code, sent by email at Controlled or by text message to a recorded phone number at Locked and above, is checked before the link is claimed, and the phone number is part of the request fingerprint | **Conditional** — as Controlled; neither checker releases | **As Locked** |
+| Set the uninspectable-output policy | **No** | **Conditional** — the `DATA_OWNER` of the space sets it; `PROJECT_OWNER` may propose it; default deny; set before training starts | **Conditional** — as Controlled; uninspectable output is reviewed in the contained session | **As Locked** |
+| Set output-name anonymisation for a space | **No** | **Conditional** — the space's `DATA_OWNER` sets it, per space | **Conditional** — the space's `DATA_OWNER` sets it; on by default | **As Locked** |
+| Copy or transfer across a space boundary | **Yes** — ordinary platform copy | **Conditional** — only through a two-decision route: export from the source space and import into the destination space. The recipient is the destination space's import quarantine, never a person's device; a move of a project to a dedicated deployment uses the same route, and dataset spaces use a separate migration procedure. A snapshot of another space at Controlled or above is imported only after that space has released it through its output airlock | **As Controlled** | **As Locked** |
+| Clone or snapshot within the project | **Yes** | **Yes** — passes the project-state gate | **Yes** — as Controlled | **As Locked** |
+| Approve a whole job input | **No** | **No** — the requester selects inputs from current state or a snapshot; the platform snapshots the selection | **Conditional** — one assigned `job_input` checker, who is not the requester, sponsor or runner, approves a byte-for-byte copy of the input and the image; any change invalidates the approval. Code reaches a job only through this request. | **As Locked** |
+| Approve a job secret | **Conditional** — an assigned `secret` checker, never the secret's creator or last editor, and never the job runner | **Conditional** — as Open: an assigned `secret` checker approves the secret before submit, and the approval is live and bound; the secret's destination must be in the egress ledger | **Conditional** — the approval runs through the `secret_request` airlock, and the destination must be an internal platform service | **As Locked** |
+| Configure required checks | **No** | **Yes** — the Nuvolos baseline for each level, which nobody can weaken (bypass limits in §6.5); the data owner sets disclosure thresholds, with a floor of 10 that can be raised and never lowered, and adds output checks; the custodian adds dataset-specific import checks; every change is a recorded configuration change | **As Controlled** | **As Controlled** |
 
-### 5.3 Data ingress, egress and copies
+### 6.4 Sessions, compute and agents
 
-| Action or boundary | Open (L0) | Controlled (L1) | Locked (L2) target | Enhanced (L3) target | Row status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Data import or integration | **Yes** — ordinary platform routes; this row does not describe instance file upload, which remains an editor action | **No** — governed import and integration are refused: cross-space import before any decision, same-space intake while intake is unavailable; instance file upload by an editor remains | **Target** — only through the import airlock | **Target** — as Locked | **Partial** | `[01]` import airlock status; `[02]` not executable in this release |
-| Submit an import custody request | **No** — no TRE custody gate | **Conditional** — evidence-only request over an existing, live, non-development platform snapshot | **Target** — full import airlock request | **Target** — as Locked | **Partial** | `BE app/core/custody/imports.py:993-1023`; `[02]` as a data custodian |
-| Decide an import custody request | **No** — no TRE custody gate | **Conditional** — `DATA_OWNER` or `CUSTODIAN`; non-requester human; agent, m2m and service refused; no check engine runs | **Target** — data-owner approval for new datasets | **Target** — separate custodian and data-owner decisions | **Partial** | `BE app/core/custody/imports.py:993-1023`; `[02]` decide the request |
-| Approve a dataset version | **No** — no TRE version record | **Conditional** — exact-space `DATA_OWNER`; creator/requester and machine refused; one decision-only version record bound to the snapshot and request digest | **Target** — immutable published version with conditions | **Target** — as Locked, with separate owner decision | **Partial** | `BE app/core/custody/dataset_versions.py:510-530`; `[02]` versions |
-| Quarantine, run checks, publish and mount imported data | **No** — ordinary uploads only | **No** — intake, checks and publication are not in this release | **Target** — per-request quarantine, configured checks, failed or missing check blocks approval | **Target** — as Locked, with immutable versions and read-only mounts | **Target** | `[01]` import airlock status; `[02]` target model |
-| Submit an output request and freeze a manifest | **No TRE airlock** — ordinary downloads and links | **Conditional** — staging, frozen selected-item manifest with checksums, check report; checks are advisory at submit, but a required `fail` or `not_performed` result blocks release with `check_not_performed`; submission does not release | **Target** — staged batch output reviewed in a contained session | **Target** — as Locked | **Current** | `BE app/core/airlock/service.py:730`; `BE app/controller/airlock_controller.py:2202-2250`; `BE app/core/airlock/decide.py:448-488`; `BE app/core/airlock/checks.py:1-10`; `[02]` as an output checker; `[04]` release sequence |
-| Source-approve an export | **No** — no owner gate on ordinary downloads | **Conditional** — exact-space `DATA_OWNER`; current approval bound to the exact request fingerprint; custodian approval rejected as requiring re-approval | **Target** — owner or delegate, not a checker | **Target** — as Locked, with separate data-owner disposition | **Current** | `BE app/core/custody/owner_approval.py:225-240,326-390`; `BE app/core/airlock/decide.py:400-430` |
-| Record one checker disclosure decision | **No** — no TRE airlock | **Conditional** — one assigned, eligible, independent checker; read-only inline content view; canonical approve/return/reject mints no link; legacy `decision=release` approves and releases in the same transaction only when the caller also holds release authority and is not the source approver | **Target** — two independent checkers, both approve | **Target** — as Locked | **Current** | `BE app/core/airlock/checkers.py:165-330`; `BE app/core/airlock/decide.py:1-16`; `BE app/controller/airlock_controller.py:3671-3735`; `[02]` L1 vs L2/L3 |
-| Release and deliver approved output | **No** — ordinary downloads | **Conditional** — data owner or effective `RELEASE_AUTHORITY`; current fingerprint approval; blocking `fail` or `not_performed` check results refuse release with `check_not_performed`; requester never releases; canonical checker decisions mint no link, while legacy `decision=release` is an approve-and-release alias that only succeeds when the caller also holds release authority; the deciding checker may not also be the source approver; single-use recipient-bound link (email/OTP-bound external, identity-bound internal) | **Target** — neither checker may release; owner or delegate releases | **Target** — as Locked | **Current** | `BE app/core/airlock/decide.py:242-305,448-488,530-700`; `BE app/core/airlock/checks.py:1-10`; `BE app/controller/airlock_controller.py:2780-2840,3671-3735`; `[02]` release and delivery |
-| Set the uninspectable-output policy | **No** — not applicable | **Conditional** — backend-only default deny; only a live `PROJECT_OWNER` or `DATA_OWNER` at the exact space may set it; no frontend control | **Target** — policy survives; contained review | **Target** — as Locked | **Partial** | `BE app/model/tre_project.py:204-210`; `BE app/core/airlock/checker_content.py:406-465`; `BE app/controller/space_controller.py:2916-2935`; `[02]` as an output checker |
-| Copy or transfer across a space boundary | **Yes** — ordinary platform copy | **No** — copy out of a Controlled space is refused; transfer into a Controlled destination is refused before any import decision; same-space copy does not cross a boundary | **Target** — two-decision source-export and destination-import route | **Target** — as Locked | **Current** | `BE app/core/tre/gates.py:22-53`; `[01]` one project, one space; `[02]` not executable |
-| Clone or snapshot within the project | **Yes** — ordinary platform routes | **Conditional** — same-space copy is not a boundary crossing; protected `copy_space` and `clone_file` still pass the project-state gate | **Target** — as Controlled, with batch output staging | **Target** — as Locked | **Current** | `BE app/core/tre/gates.py:22-53`; `[01]` one project, one space |
-| Approve a whole job input (JOB IN) | **No** — no job-input gate | **No** — job-input kind exists, but generic job-kind submit is default-disabled and no producer route is wired | **Target** — approver who is not requester, sponsor or runner; a one-byte or image change invalidates the approval | **Target** — as Locked | **Target** | `BE app/core/airlock/kinds.py:15-53`; `BE app/controller/airlock_controller.py:2259-2269`; `[02]` target model |
-| Pre-approve a job secret | **Conditional** — the grant route is live; approver must be a space editor or owner and not the secret creator or last editor | **Conditional** — the same live route; controlled jobs require a live bound pre-approval before submit | **Target** — import and secret airlock | **Target** — as Locked | **Current** | `BE app/controller/jobs_controller.py:96-123`; `BE app/core/runs/job_secrets.py:229-265` |
+| Action | Open (L0) | Controlled (L1) | Locked (L2) | Enhanced (L3) |
+| :--- | :--- | :--- | :--- | :--- |
+| Start an interactive application | **Yes** — instance `EDITOR` | **Conditional** — instance `EDITOR` plus a data-use grant, project `active`, multi-factor sign-in, on a channel whose controls are verified for the cluster class | **No** — batch only | **As Locked** |
+| Session clipboard and transfer | **Yes** — ordinary session | **Conditional** — copy-out always blocked; paste follows space policy, with a default of `limit` at 1 KiB per paste (a space may set `block`; `allow` still respects the deployment cap); file transfer, download and print blocked server-side; every transfer attempt recorded by direction, size and outcome | **No** — no researcher session | **As Locked** |
+| Contained reviewer session | **No** | **No** — checkers review through the read-only inline view, which is rendered behind the sidecar with the same controls | **Yes** — checkers only, with review access; paste-in blocked; no download or export of unreleased material; every session recorded as audit entries (start, stop, files opened), with no screen recording | **As Locked** |
+| Submit a human command run | **Yes** — instance `EDITOR` | **Conditional** — instance `EDITOR` and a data-use grant, project `active` | **No** — batch jobs only | **As Locked** |
+| Submit a human batch job | **Yes** — instance `EDITOR`; pause, matrix, level, project-state, pool, placement and cap submit checks | **Conditional** — as Open, plus a data-use grant, project `active` and a bound secret approval for any secret | **Conditional** — `BATCH_RESEARCHER` plus a data-use grant; approved pinned software and an approved job input; code enters only through the `job_input` request | **Conditional** — as Locked, on a dedicated deployment |
+| Submit an agent run or agent job | **Yes** — agent principal with a sponsor and a recorded mission (the stated purpose and limits of its work); agent scope checked | **Conditional** — as Open, plus instance `EDITOR` reach through the sponsor and project `active`; the agent acts under the sponsor's data-use grants and stops when they lapse | **No** — no runtime agents | **As Locked** |
+| Read, list or cancel a job; read run records | **Yes** — the job's submitter and project members with `EDITOR` or `VIEWER`; organisation managers and resource-pool managers for inventory | **Yes** — as Open | **Yes** — `BATCH_RESEARCHER` and the project's owners; organisation and resource-pool managers for inventory | **As Locked** |
+| Read job process logs | **Yes** — job members | **Conditional** — platform status lines are visible; process output leaves through the `job_log` airlock | **Conditional** — `job_log` requests only; no dry run and no other debug channel | **As Locked** |
+| Dry run a job on synthetic data | **Yes** — instance `EDITOR`; synthetic data only | **Yes** — instance `EDITOR`; synthetic data only | **No** — no debug channel; `job_log` requests only | **As Locked** |
+| Promote a run output | **No** — ordinary file operations | **Conditional** — a human promotes exact selected outputs into the project, where they stay; never automatic; never by an agent. Output leaves only through an output request | **Conditional** — `BATCH_RESEARCHER` promotes exact outputs by the name shown (platform-assigned while the output-name flag is on) into project files, still without reading them; output leaves only through a request reviewed by two checkers | **As Locked** |
+| Pause automated work | **Yes** — a platform operator pauses one principal, one organisation or the whole deployment; an organisation manager pauses one principal or its own organisation; new submissions and dispatches are refused | **As Open** | **As Open** | **As Open** |
+| Protective freeze (§5.1 item 9) | **Yes** — two platform operators freeze a project or a whole tenant; stops running work, revokes live links, applies the preservation hold; tenant notified at once; lifts after 24 hours unless the tenant declares an incident; no decision power and no data access | **As Open** | **As Open** | **As Open** |
+| Budgets | **Yes** — a budget is a hard cap: work stops when it is reached, and a budget stop never suspends the project | **As Open** | **As Open** | **As Open** |
+| Placement and capacity | **Yes** — shared clusters, pools and node pools | **Yes** — shared-cluster placement on a class with Controlled evidence | **Yes** — isolated storage and approved placement | **Yes** — dedicated deployment and per-plane documented custody |
+| Approve a software or image request | **Yes** — the platform operator (§5.1 item 6) | **Conditional** — two decisions: the project manager or project owner confirms the need, and the organisation's image manager approves the security risk; the platform operator may add a recommendation; never the requester or an agent. Environments are built and checked in Open and enter Controlled as an image through this route | As Controlled, and the approved image joins the approved, pinned list | **As Locked** |
+| Build or install an environment over the network | **Yes** — ordinary Open build, checked before it leaves Open | **No** — environments are built in Open and enter as images through the software and image route | **No** — approved, pinned images only | **As Locked** |
 
-### 5.4 Sessions, compute and agents
+Session logs are project data. Their content needs a data-use grant, and at
+Controlled it is visible only inside the running sidecar session. Outside it,
+people see platform status lines only: start, stop, exit state and size.
 
-| Action or boundary | Open (L0) | Controlled (L1) | Locked (L2) target | Enhanced (L3) target | Row status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Start an interactive application | **Yes** — instance `EDITOR` | **Conditional** — instance `EDITOR`, project `active`, all three `KASMVNC_POLICY_VERIFIED_SPIKES` tokens (`mount_precedence`, `cut_text_size`, `dlp_schema`), the started channel covered or explicitly declared uncovered, and file-transfer/download/print attestations for that channel; otherwise the start is refused | **Target** — no researcher interactive session | **Target** — as Locked | **Current** | `BE app/core/spawner.py:2119-2128`; `BE app/core/spawners/kasmvnc_policy.py:78-80,150-187,461-560`; `BE flask_default_variables.yaml:93,105,113`; `[01]` remote-desktop sidecar |
-| Session clipboard and transfer controls | **No** — ordinary sessions carry no TRE assurance | **Conditional** — KasmVNC copy-out blocked by default, capped mode only by explicit space policy; paste follows `block`/`limit`/`allow`; Guacamole and direct web-IDE channels uncovered; deployment attestation required | **Target** — contained reviewer session with paste-in blocked and no download | **Target** — as Locked | **Partial** | `BE app/core/spawners/kasmvnc_policy.py:42-55,502-528`; `BE flask_default_variables.yaml:113`; `[01]` session controls; `[04]` L1 session controls |
-| Submit a human command run | **Yes** — instance `EDITOR`; legacy project gate | **Conditional** — instance `EDITOR`, project `active`, pause and tier gates | **Target** — no interactive researcher run | **Target** — as Locked | **Current** | `BE app/core/runs/service.py:1386-1425`; `[01]` remote-desktop sidecar |
-| Submit a human batch job | **Conditional** — feature flag off by default; organisation role plus exact instance `EDITOR`; pause, matrix, tier, pool, placement and capability gates | **Conditional** — the same; controlled does not widen editor through an admin row; **no project-state gate today** | **Target** — batch-only work on approved, pinned software with import and output airlocks | **Target** — as Locked, with placement confirmation | **Partial** | `BE app/controller/jobs_controller.py:127-375`; `BE app/controller/api/jobs_v1.py:47-189`; `BE app/core/runs/job_service.py:85,686-706`; `BE flask_default_variables.yaml:745`; `[01]` batch at Locked |
-| Submit an agent run | **No** — agents are Controlled-only and refused by the tier gate | **Conditional** — agent principal with mission and sponsor, instance `EDITOR`, project `active`, pause and tier gates | **Target** — no runtime agents | **Target** — as Locked | **Current** | `BE app/core/runs/service.py:1386-1425`; `BE app/core/airlock/access.py:33-120`; `[01]` AI and agents |
-| Submit an agent job | **Conditional** — feature flag off by default; agent scope and mission plus `assert_agent_may`; the open tier is allowed by the job tier gate | **Conditional** — the same; named-member rule reached through the editor role; pause gate | **Target** — no runtime agents | **Target** — as Locked | **Partial** | `BE app/controller/api/jobs_v1.py:47-189`; `BE app/core/runs/job_service.py:828-945`; `BE flask_default_variables.yaml:745` |
-| Read, list or cancel a job; read receipts and logs | **Yes** — live; organisation role and viewer scope; process logs are not a general read; submit and mint remain gated | **Yes** — the same live reads; controlled log release uses the `job_log` airlock; submit and mint remain gated | **Target** — batch run record and contained reviewer session | **Target** — as Locked | **Current** | `BE app/controller/jobs_controller.py:164-290`; `BE app/controller/api/jobs_v1.py:80-208`; `BE app/core/airlock/kinds.py:15-53`; `[02]` deployment limits |
-| Promote a run output | **No TRE promotion** — ordinary file operations | **Conditional** — human-only promotion of exact selected outputs; never automatic; the agent principal cannot promote a folder | **Target** — batch output staging for review | **Target** — as Locked | **Current** | `BE app/core/airlock/access.py:33-120`; `BE app/core/tre/gates.py:22-53`; `[05]` promotion |
-| Contained reviewer session | **No** — not a TRE level | **No** — checkers use an ordinary project session behind the sidecar | **Target** — checker-only interactive session, paste blocked, no download, logged | **Target** — as Locked | **Target** | `[01]` levels; `[02]` L1 vs L2/L3; `[05]` contained reviewer session |
-| Pause or stop automated work | **Yes** — operator or administrator pause for one principal, organisation or deployment | **Yes** — the same; pause refuses new submissions and dispatches; a running step stops only through a separate action | **Target** — same, tighter operator scope | **Target** — as Locked | **Current** | `BE app/core/agent_pause.py:68-145`; `BE app/core/runs/job_service.py:394-410`; `[04]` incident response; `[05]` pause |
-| Dedicated placement and capacity | **Yes** — ordinary platform clusters, pools and node pools | **Yes** — ordinary shared-cluster placement with per-deployment evidence | **Target** — isolated storage and approved placement | **Target** — dedicated deployment, tighter operator access and per-plane key custody | **Current** | `[01]` levels; `[02]` resources and budgets; `[04]` shared responsibility |
+**Job members** are the project members who hold the instance role for the job and, at Locked and above, the space's `BATCH_RESEARCHER` holders.
 
-### 5.5 Evidence, audit, roster and operator access
+### 6.5 Evidence, audit, roster and platform operator access
 
-| Action or boundary | Open (L0) | Controlled (L1) | Locked (L2) target | Enhanced (L3) target | Row status | Evidence |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Read the organisation audit trail | **Yes** — organisation manager, `AUDITOR`, `GUARDIAN` or sysadmin | **Conditional** — `AUDITOR`, `GUARDIAN`, organisation manager or sysadmin; per-organisation, never a cross-tenant union | **Target** — same tenant evidence scopes | **Target** — same, with tighter deployment evidence | **Current** | `BE app/core/authorization/audit_viewer.py:62-91`; `[04]` audit trail |
-| Read the governance view | **Yes** — organisation manager, `AUDITOR`, `GUARDIAN` or sysadmin | **Conditional** — organisation manager, `AUDITOR`, `GUARDIAN` or sysadmin; `ORG_OVERSIGHT` is not consulted here | **Target** — same | **Target** — same | **Current** | `BE app/core/authorization/governance_viewer.py:54-73`; `[04]` roles and SoD |
-| Read a space audit slice or roster | **Yes** — space-admin row, organisation manager/auditor/guardian or sysadmin | **Conditional** — space-admin row, organisation manager/auditor/guardian, live space TRE role, `ROSTER_VIEW` or sysadmin | **Target** — same, with tighter evidence | **Target** — same | **Current** | `BE app/core/authorization/roster.py:110-170`; `[02]` review access |
-| Read a decision receipt | **No TRE receipt** — ordinary records only | **Conditional** — the requester sees the full receipt; a tenant auditor or manager sees the tenant projection, without recipient email; sysadmin excluded; foreign caller gets not-found | **Target** — same projection, with L2/L3 decision detail | **Target** — as Locked | **Partial** | `BE app/core/airlock/access.py:285-305`; `[04]` evidence you can expect |
-| Read legal metadata | **Conditional** — `LEGAL_METADATA_READ` at the exact org or space, or owning-org `ORG_OVERSIGHT`; metadata only; checkpoint recording requires exact-space `LEGAL_METADATA_READ` | **Conditional** — the same; an org-scope grant reads metadata but records no checkpoint; never bytes or audit rows | **Target** — same | **Target** — same | **Current** | `BE app/core/authorization/project_authority.py:94-129,506-519`; `[04]` duties |
-| Request and approve break-glass access | **Conditional** — sysadmin request; second approver who is not the requester; ticket, target connection, scope and expiry | **Conditional** — one named tenant connection; operator inherits the target's reach; tenant notice; recorded; not operator-blind | **Target** — as Controlled, tightened | **Target** — scoped, time-limited and dual-authorised; still not operator-blind | **Partial** | `BE app/controller/break_glass_controller.py:106-330`; `[01]` break-glass status; `[04]` operator access |
-| Read a break-glass acknowledgement or contest | **Conditional** — tenant manager or `GUARDIAN` reviews the ledger | **Conditional** — the same; a contest alerts support and does not revoke access; delivery is recorded as partial or failed, never as sent | **Target** — as Controlled | **Target** — as Locked | **Current** | `BE app/controller/break_glass_controller.py:106-330`; `[04]` operator access |
-| Read the platform operator trail | **Conditional** — sysadmin only | **Conditional** — sysadmin may read one named organisation's trail under operator scope; the read is written to that organisation's trail | **Target** — same, with tighter operator evidence | **Target** — same | **Current** | `BE app/core/authorization/audit_viewer.py:44-103`; `[04]` audit trail |
-| Export audit evidence or feed a SIEM | **Conditional** — `AUDIT_EXPORT_ENABLED=false` and chart `auditExport.suspend=true` by default; export requires both enabled/unsuspended plus destination and GPG configuration, then scheduled encrypted export and cursor pull | **Conditional** — the same default-off controls; a failed delivery raises an alert and does not mean the file arrived | **Target** — same | **Target** — same | **Partial** | `BE flask_default_variables.yaml:593`; `BE charts/nv-backend/values.yaml:247-264`; `BE charts/nv-backend/templates/audit-export-cronjob.yaml:20`; `[04]` export and off-platform delivery |
-| Key-custody map and subprocessor register | **No in-product map** — deployment document only | **No in-product map** — deployment document only | **Target** — documented custody for each data plane | **Target** — per-plane encryption with documented custody; customer-managed keys only with full in-scope coverage | **Target** | `[01]` levels; `[04]` evidence pack; `[05]` key-custody map |
-| Read a deletion or close-out record | **No TRE record** — ordinary deletion | **Conditional** — eight per-plane disposition rows, residual-until dates, executor and close-out record | **Target** — same, with L2/L3 disposition decisions | **Target** — as Locked | **Current** | `BE app/core/closeout.py:369-443,860-940`; `[02]` close out; `[04]` close-out dispositions |
-| Verify the audit chain | **Conditional** — chain status and capture-start date | **Conditional** — the same; tamper-evident, not tamper-proof; unsigned | **Target** — same | **Target** — same | **Current** | `[04]` honest properties; `[05]` tamper-evident |
-| Treat `ORG_OVERSIGHT` as an audit reader | **No** — oversight is decision authority | **No** — not consulted by audit or governance viewers; grants project/tier/closeout approval and legal metadata | **Target** — remain separate | **Target** — remain separate | **Current** | `BE app/core/authorization/audit_viewer.py:62-91`; `BE app/core/authorization/governance_viewer.py:54-73`; `[04]` roles |
+| Action | Open (L0) | Controlled (L1) | Locked (L2) | Enhanced (L3) |
+| :--- | :--- | :--- | :--- | :--- |
+| Read the organisation audit trail | **Yes** — organisation manager, `AUDITOR` or `BREAK_GLASS_REVIEWER` | **Conditional** — the same readers, scoped to the organisations and resource pools they cover; never across tenants | **As Controlled** | **As Controlled** |
+| Read the governance view | **Yes** — organisation manager, `AUDITOR` or `BREAK_GLASS_REVIEWER` | **As Open** | **As Open** | **As Open** |
+| Read a space audit slice or roster | **Yes** — organisation manager, `AUDITOR`, `BREAK_GLASS_REVIEWER` or `ROSTER_VIEW` | **Conditional** — as Open, or a live space TRE role | **As Controlled** | **As Controlled** |
+| Read usage and personnel reports | **Conditional** — resource-pool `MANAGER` or account manager, for pools they cover only | **As Open** | **As Open** | **As Open** |
+| Read a decision receipt | **No** — ordinary records | **Conditional** — the requester sees the full receipt; tenant auditors and managers see the tenant projection without recipient email; never the platform operator | **Conditional** — as Controlled, including both checker decisions | **As Locked** |
+| Read legal metadata | **Conditional** — `LEGAL_METADATA_READ` at the exact scope, or `ORG_OVERSIGHT` at the owning organisation; metadata only | **As Open** | **As Open** | **As Open** |
+| Request and approve break-glass access | **As Controlled** | **Conditional** — a platform operator requests; a different person approves; read and repair only; ticket, one target connection, one tenant, expiry, maximum window of one hour (a longer need is a new request with a new second approval); the tenant is notified through its `BREAK_GLASS_REVIEWER` or, where none is nominated, its organisation managers; every action recorded | **Conditional** — as Controlled; the tenant may opt in to approval by its `BREAK_GLASS_REVIEWER` before access | **Conditional** — as Controlled, with the `BREAK_GLASS_REVIEWER`'s approval before access, a maximum window of 15 minutes, access limited to the operations named in the ticket; the only exception is the Enhanced emergency exception below |
+| Sign off a cluster class's evidence record | **Yes** — two named people: the platform operator's security lead and a second platform operator engineer who did not collect that evidence. At 90 days a sign-off goes stale. A material change also makes it stale: a change to a component the evidence record lists as relevant to a control. Feeds that carry their own freshness evidence, such as malware signatures and vulnerability databases, are not material changes; their freshness is itself a monitored control. A material change opens a 7-day re-sign window, during which work continues, the verdict shows "re-sign pending" and an alert is raised. Stale evidence refuses new starts on the class. It never removes the placement of running work and never suspends a project. Stale evidence never shows as enforced | **As Open** | **As Open** | **Yes** — as Open, and the tenant's `BREAK_GLASS_REVIEWER` signs an attestation of receipt on the evidence record as third signatory (received and reviewed, not verified), which is mandatory at Enhanced. The attestation is due within 30 days of each sign-off; after that, the evidence counts as stale for that deployment. Dedicated deployments can add independent assurance, shown on the verdict page |
+| Audit retention | **Yes** — audit rows stay in the production database for 90 days, then move to a write-once, encrypted archive; the partition is dropped only after the archived copy is verified against the recorded chain head; minimum retention is 1 year; authentication, clipboard and transfer attempts and pauses are kept 1 year; access-control changes, data access and egress, invitations and requests, refusals and failures, and agent and machine actions are kept 3 years; decisions, governance assignments, agreement changes, level and enforcement changes, break-glass and privileged access, and deletion and close-out are kept 7 years; a tenant may extend any period; airlock and import records move to the archive with their audit rows | **As Open** | **As Open** | **As Open** |
+| Privileged infrastructure access (cluster, storage, database, log store, backups, table store) | **Conditional** — no standing access; granted on demand for a ticket, approved by a second person, time-limited and recorded; the tenant is notified when it reaches their data | **As Open** | **As Open** | **Conditional** — as Open, on the dedicated deployment, with the `BREAK_GLASS_REVIEWER`'s approval before access and the Enhanced break-glass limits, or the Enhanced emergency exception (§6.5) |
+| Review break-glass acknowledgements and contests | **Conditional** — organisation manager or `BREAK_GLASS_REVIEWER`, who can end a live platform operator grant at every level; removing the last `AUDITOR` or `BREAK_GLASS_REVIEWER` needs `ORG_OVERSIGHT` co-approval at Locked and above (§9) | **As Open**; a contest opens an incident review | **As Controlled** | **As Controlled** |
+| Read the platform operator trail | **Conditional** — the platform operator reads the platform's own trail; reading a tenant's trail needs break-glass, which is read and repair only, with notice to the tenant, and is recorded in that trail | **As Open** | **As Open** | **As Open** |
+| Export audit evidence or feed a SIEM | **Conditional** — tenant-configured destination; daily encrypted export and cursor pull | **Yes** — every tenant with a space at Controlled or above has a customer-owned destination or pulls the export; a platform bucket can be added but never counts as the off-platform copy. A tenant on the customer-pull export counts as holding it only while its pulls are current; no pull for 7 days raises an alert to the tenant | **As Controlled** | **As Controlled** |
+| Read the key-custody map and subprocessor register | **Yes** — deployment documentation | **Yes** — in-product map of custody per data plane | **As Controlled** | **Yes** — per-plane encryption with documented custody; customer-managed keys where they cover the whole in-scope storage set |
+| Read a deletion or close-out record | **Conditional** — where a close-out ran | **Yes** — eight per-plane disposition rows and the key disposition, each signed by the custodian and the platform operator; residual-until dates; executor and close-out record | **As Controlled**, plus disposition decisions | **As Locked** |
+| Verify the audit chain | **Conditional** — chain status and capture-start date; the chain is tamper-evident and verified daily. Chain heads are published to the customer daily. Someone who can rewrite rows and recompute the chain defeats this check. A failed verification flags the failed range and export continues; a receiver checks that each chain head extends the last | **As Open** | **As Open** | **As Open** |
 
-## 6. Project-state gate
+Break-glass requests move through `requested`, then `approved` or `denied`. An approved grant can be `revoked` before its window ends. Neither has a requester withdrawal or a return for changes.
 
-Protected work passes through one tier-aware state gate:
+`ORG_OVERSIGHT` is decision authority, not an evidence reader, at every level.
+Audit and governance evidence stays with `AUDITOR`, `BREAK_GLASS_REVIEWER` and
+organisation managers. A platform operator cannot read a decision receipt through any product route, including break-glass. Database access under the privileged-access register is recorded and notified (07 §7.4). It reads a tenant's
+audit rows only through break-glass, which is read and repair only. Otherwise it reads only the platform's own trail.
+
+**Enhanced emergency exception.** At Enhanced, break-glass and privileged
+access start without the `BREAK_GLASS_REVIEWER`'s prior approval only under
+this exception: two platform operators approve; the reviewer is notified at
+once; access is limited to the operations named in the ticket and to the
+15-minute window; the use is reviewed with the tenant within 24 hours; and
+every use is counted and logged on the verdict page. It never covers a control
+bypass, and there is no other route around the reviewer's approval.
+
+**Control bypass.** Only the cluster-level enforcement controls that the
+evidence record marks as bypassable (for example the admission policy during
+an upgrade) may be bypassed. A bypass is second-approved, time-boxed and
+tenant-notified; while it lasts, the verdict shows the control as "not
+enforced", and every bypass is kept in the class's bypass history on the
+verdict page. At Enhanced, and at Locked where the tenant opted in, a bypass
+that could reach tenant data needs the `BREAK_GLASS_REVIEWER`'s approval before
+it starts, as break-glass does. These are never bypassed: the session
+copy-out block, airlock checks, separation-of-duties checks, MFA, default-deny
+egress and the reviewer's prior approval.
+
+## 7. Lifecycle: projects, dataset spaces and level changes
+
+### 7.1 Project-state gate
+
+Every protected action passes through one level-aware state gate,
 `assert_protected_work_allowed`. The protected set is `start_app`,
 `create_instance`, `write_file`, `upload_file`, `submit_import`,
-`submit_export`, `submit_run`, `promote_output`, `copy_space` and
-`clone_file`. `BE app/core/tre/gates.py:68-115,160-215`.
+`submit_export`, `release_output`, `submit_run`, `submit_job`,
+`promote_output`, `create_snapshot`, `copy_space` and `clone_file`.
 
-The transitions are `draft → submitted → active | refused | withdrawn`,
-`active ↔ suspended`, `closing` through close-out, and `closed` as terminal.
-`BE app/core/tre/project_policy.py:15-45`.
+Each row gives the stored value and, where it differs, the name users see.
+Project states move `draft → submitted → active | refused | withdrawn`, then
+`active ↔ suspended`, `closing` through close-out (§7.4), and `closed` as
+terminal.
 
-All rows below are **Current** at this pin.
-
-| Project row | Ordinary protected actions (start, create, write, upload, import, run, copy, clone) | `promote_output` | `submit_export` | Notes |
+| Project state | Ordinary protected actions (start, write, upload, import, run, job, snapshot, copy, clone) | `promote_output` | `submit_export` and `release_output` | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **None** | Open: **Yes** (legacy L0 compatibility); Controlled: **No** | Open: **Yes**; Controlled: **No** | Open: **Yes**; Controlled: **No** | No project is never "unknown means open" for a controlled space. `gates.py:88-96`. |
-| **`draft`** | Open: **Yes** (dormant L0 record); Controlled: **No** | Open: **Yes**; Controlled: **No** | Open: **Yes**; Controlled: **No** | The only tier-dependent named state. The open auto-created draft is a dormant governance record, not an activated project. `gates.py:96-100`; `FE src/modules/space/components/SpaceProjectPanel.vue:85-90`. |
-| **`submitted`** | **No** | **No** | **No** | Approval is pending. |
+| **No project** | Open: **Yes**; Controlled and above: **No** | Open: **Yes**; Controlled and above: **No** | Open: **Yes**; Controlled and above: **No** | At Open, a space without a project works as ordinary Nuvolos. Above Open, no project means no protected work. |
+| **`draft`** — Draft or requested | Open: **Yes**; Controlled and above: **No**, except the pre-activation acts in §7.2 | Open: **Yes**; Controlled and above: **No** | Open: **Yes**; Controlled and above: **No** | An Open draft is a dormant governance record, not an activated project. |
+| **`submitted`** — Awaiting decisions | **No**, except the pre-activation acts in §7.2 | **No** | **No** | Approval is pending. |
 | **`active`** | **Yes** | **Yes** | **Yes** | Normal working state. |
-| **`suspended`** | **No** | **Yes** (output resolution only) | **No** | `gates.py:102-103`. |
-| **`closing`** | **No** | **Yes** | **Yes** only with `allow_closing_release` | Wind-down export exception. `gates.py:104-110`. |
+| **`suspended`** | **No** | **No** | **No** | The project is frozen (§7.3). |
+| **`closing`** — Close-out requested | **No** | Entered from `active`: **Yes**. Entered from `suspended`: **No** | **Conditional** — `submit_export`: **No**, every output request is submitted before close-out is requested. `release_output`: only the requests named in the wind-down condition, and only when close-out was requested from `active` | Entered from `suspended`, the freeze continues. A pending output request blocks the close-out request. |
 | **`closed`** | **No** | **No** | **No** | Terminal. |
 | **`refused`** | **No** | **No** | **No** | Terminal. |
 | **`withdrawn`** | **No** | **No** | **No** | Terminal. |
-| **Unrecognised state value** | **No** | **No** | **No** | Fail closed. The None row covers a missing project; a null state follows the same tier rule. `gates.py:114-115`. |
+| **Unrecognised state** | **No** | **No** | **No** | Fail closed. |
 
-Read the table with these exceptions and gaps:
+Points to read carefully:
 
-- **Open draft is the tier-dependent named-state exception.** A controlled
-  `draft` denies all protected work; an open `draft` allows it. The no-project
-  row is the other tier-dependent legacy case. A blanket claim that `draft`
-  denies all is wrong for Open.
-- **Release is not in the protected set.** `release_request()` re-reads the
-  controlled tier, request state and decision, owner approval,
-  manifest/coverage/checks and release authority, but does not call
-  `assert_protected_work_allowed`. A suspended or closed project is therefore
-  not denied a release by this gate. `BE app/core/airlock/decide.py:530-700`;
-  `[01]` currently says a closed project refuses all, which overstates this
-  path.
-- **Job submit does not call the project-state gate.** `submit_job` enforces
-  pause, matrix, tier, pool, placement and capability, but not
-  `assert_protected_work_allowed`. When jobs are enabled, a suspended or
-  closed project can submit a job. This is a current protectedness gap, not a
-  target-state claim. `BE app/core/runs/job_service.py:85,686-706`.
-- **`submit_export` at `closing` is the only state-dependent exception** other
-  than the Open draft rule. Release and reissue are separate authority acts.
+- **Open is the only level-dependent case.** At Open, the no-project and
+  `draft` rows allow work, because Open is ordinary Nuvolos. At every TRE
+  level they deny it, apart from the pre-activation acts.
+- **Release and job submit are protected actions.** A suspended or closed
+  project neither releases output nor starts a job. Suspension revokes the
+  project's live delivery links, and the door re-checks project state at every
+  redemption.
+- **Requesting close-out is not a protected action**, so a suspended project
+  can request it. Doing so never lifts the freeze.
 
-## 7. Separation-of-duties invariants
+### 7.2 Set-up before activation
 
-The invariants below are enforced in backend source where marked **Current**.
-Where a target delta exists, it is labelled **Target**. The rule is not
-satisfied by a UI state or by a title.
+These acts touch no data, so they are allowed while a project is `draft` or
+`submitted`, at every level:
 
-| # | Invariant | Current enforcement | Target delta or required fix | Evidence |
-| :--- | :--- | :--- | :--- | :--- |
-| 1 | Requester never decides their own request | **Current** — project submitter, tier requester, closeout requester, import requester and export requester are all refused as their own decider; airlock author, submitter and sponsor cannot decide; break-glass requester cannot second-approve | Same | `BE app/core/project_lifecycle.py:1276-1425,2070-2131`; `BE app/core/tier_requests.py:650-675`; `BE app/core/custody/imports.py:993-1023`; `BE app/core/airlock/decide.py:1020-1035` |
-| 2 | Checker is assigned, eligible and human | **Current** — active assignment of the request's checker kind; live human tenant member; not m2m; sysadmin flag is not eligibility; self-assignment refused | Two distinct checkers at L2/L3, not two logins | `BE app/core/airlock/checkers.py:165-330`; commit `d1a8200` |
-| 3 | Checker is not author, submitter, sponsor or run principal | **Current** — person-level separation on effective and real identity; run owner and sponsor resolved from the run principal | Same | `BE app/core/airlock/sod.py:181-216`; `BE app/core/authorization/separation.py:205-255` |
-| 4 | Canonical checker decision does not release | **Current** — canonical decisions record only; legacy `decision=release` approves and releases in the same transaction only when the caller also holds release authority. A checker may later release only as an effective `RELEASE_AUTHORITY` holder with the owner's current approval; the deciding checker cannot also be the source approver. | Neither L2 nor L3 checker may release | `BE app/core/airlock/decide.py:1-16,530-700`; `BE app/controller/airlock_controller.py:3671-3735`; `[02]` L1 vs L2/L3 |
-| 5 | Requester never releases | **Current** — real identity and effective identity both checked | Same | `BE app/core/airlock/decide.py:266-274` |
-| 6 | Release needs a current data-owner approval bound to the request fingerprint | **Current** — exact-space `DATA_OWNER` only; custodian or pre-existing custodian approval rejected as needing re-approval; schema, fingerprint and long-stop checked | Same; L2/L3 owner or delegate is not a checker | `BE app/core/custody/owner_approval.py:225-240,326-390`; `BE app/core/airlock/decide.py:400-430` |
-| 7 | Release authority is data-owner-backed | **Current** — the approving owner may release; otherwise an exact-space `RELEASE_AUTHORITY` whose nominator was a live human `DATA_OWNER`; no org-scope grant | Delegate may release only if not a checker | `BE app/core/airlock/access.py:165-235`; `BE app/core/airlock/decide.py:242-305` |
-| 8 | Deciding checker cannot also be the source approver | **Current** — `decider_is_approver` blocks release; pre-impersonation marker checked | Same person-level dual control | `BE app/core/custody/owner_approval.py:95-155`; `BE app/core/airlock/decide.py:335-360` |
-| 9 | Import custody: requester cannot decide; a machine cannot decide | **Current** — `DATA_OWNER` or `CUSTODIAN`, real and effective; no agent, m2m or system; requester refused | L2 data-owner approval for new datasets; L3 separate custodian and owner decisions | `BE app/core/custody/imports.py:993-1023`; `[02]` as a data custodian |
-| 10 | Dataset version approval is data-owner-only | **Current** — exact-space `DATA_OWNER`; creator, requester and machine refused | Same, with version and conditions | `BE app/core/custody/dataset_versions.py:510-530` |
-| 11 | Tier requester cannot decide; emergency approver is distinct | **Current** — requester refused at person level; emergency creator cannot be second approver; second approver identity must match; tenant route refuses emergency | Same; emergency approve still needs a route-level guard | `BE app/core/tier_requests.py:321-390,650-675,760-830`; `BE app/controller/space_controller.py:4192-4215` |
-| 12 | Close-out requester, decider, executor and delete actor are distinct; execution is human-only | **Current** — requester ≠ decider; `CLOSEOUT_EXECUTOR` ≠ decider at person level; durable uid checked; delete actor ≠ decider; agent, m2m and system refused | Owner, data-owner and legal dispositions; same separation | `BE app/core/project_lifecycle.py:2070-2131,2290-2360`; `BE app/core/closeout.py:460-482,814-837,876-881` |
-| 13 | Self-grant ban for TRE roles, capabilities and governance | **Current** — person-level target/actor match refused, including a second login or impersonation; target must be a live human tenant member; holder acceptance required | L3 second authorization for widening grants | `BE app/core/authorization/tre_roles.py:760-930,1380-1430`; `BE app/controller/space_controller.py:2495-2520` |
-| 14 | Checker assigner cannot assign themselves | **Current** — person-level self-assignment refused, including impersonation | Two distinct people, not two logins | `BE app/core/airlock/checkers.py:300-330` |
-| 15 | Operator access is break-glass, second-approved and not blind | **Current** — sysadmin request; second approver not requester; ticket, scope, expiry, target connection, tenant notice, append-only review; operator inherits target reach | L2 tightened; L3 scoped, time-limited and dual-authorised; still not operator-blind | `BE app/controller/break_glass_controller.py:106-330`; `[04]` operator access |
-| 16 | Operator or sysadmin is not a checker by flag and does not get receipts | **Current** — eligibility excludes sysadmin; receipt scope excludes sysadmin; sysadmin may still assign checkers | Same, unless deployment policy explicitly changes it | `BE app/core/airlock/checkers.py:165-241`; `BE app/core/airlock/access.py:285-305` |
-| 17 | Two independent checkers both approve | **Target** — not enforced; one decision per request in code | L2/L3; one approval releases nothing; disagreement returns, rejects or waits | `[02]` two checkers at L2/L3; `[05]` checker |
-| 18 | Whole job-input approval with a distinct approver | **Target** — not enforced; `job_input` kind exists, generic job-kind submit default-off, no producer route wired | Approver not requester, sponsor or runner; byte change invalidates | `BE app/core/airlock/kinds.py:15-53`; `BE app/controller/airlock_controller.py:2259-2269`; `[02]` target model |
-| 19 | L3 technical administration is separate from project management | **Target** — not enforced; L3 absent | Separation of technical administration from project management; widening grants need a second authorization | `[02]` roles; `[04]` duties |
-| 20 | Legal and DPO authority does not approve platform actions | **Current** — `DPO` and `LEGAL_REVIEWER` grant metadata read and can record legal checkpoints; they do not decide project, import, export, tier or closeout | Same; legal-condition review only where deployment policy requires it, default off | `BE app/core/authorization/tre_roles.py:44-56`; `BE app/core/project_lifecycle.py:1205-1215`; `[04]` duties |
+- create an empty instance;
+- send invitations (the resulting roles and grants stay pending until the
+  project is `active`);
+- assign checkers, under the rule in §5.3;
+- map resources to the space.
 
-Separation edge cases worth stating plainly:
+Mounts, data-use grants, sessions, runs, jobs and imports into the project
+wait for `active`. Activation references approved dataset versions, which are
+published in dataset spaces and, at Locked and above, admitted to the project for each dataset new to it (§7.5).
 
-- A sysadmin is **not** an eligibility bypass for checkers. Assigning a
-  sysadmin who is not a tenant member still fails `eligible_checker`.
-- A space-admin row at Controlled is a checker assigner and a delete actor,
-  but it is not the decider. `CLOSEOUT_EXECUTOR` is not a grant manager.
-- Canonical checker decisions mint no link. The legacy `decision=release`
-  alias approves and releases only when the caller also holds release
-  authority. A checker may release only through an effective
-  `RELEASE_AUTHORITY` and with the owner's current fingerprint approval; the
-  deciding checker cannot also be the source approver.
-- A custodian can decide an import but cannot source-approve an export or
-  approve a dataset version.
-- A machine principal is refused even if it holds a capability. Close-out
-  execution and all airlock decisions and releases are human-only.
+### 7.3 Suspension and the freeze
 
-## 8. Grant and revoke authority
+The platform suspends a project automatically when:
 
-Every grant is exact-scope, identity-bound and recorded. Revocation must be
-recorded at the same scope. TRE role, capability and governance grants are
-pending until the holder accepts; an invitation is not a grant.
+- its agreement expires or is terminated;
+- an access review fails;
+- an incident is declared on it, by an organisation manager or the
+  `BREAK_GLASS_REVIEWER`;
+- its resources stop, meaning the project loses its resource-pool mapping;
+- two platform operators apply a **protective freeze** after detecting a
+  compromise (§5.1 item 9);
+- an emergency level raise expires unconfirmed (§6.2).
 
-| Assignment | Grant authority | Revoke authority | Self-grant and separation limit | Evidence |
-| :--- | :--- | :--- | :--- | :--- |
-| **Legacy organisation role** | Organisation `MANAGER`; sysadmin where the route allows | The same | No self-escalation; TRE roles never satisfy this route | `BE app/controller/org_controller.py:754-768` |
-| **Space or instance role at Open** | Explicit space-admin row, `MEMBERSHIP_ADMIN`, or organisation manager | The same | An invitation is not a grant; the named person must accept | `BE app/core/authorization/tre_roles.py:409-438` |
-| **Space or instance role at Controlled** | `MEMBERSHIP_ADMIN` or organisation manager; invitation flow | The same; explicit role discovery on revoke | Explicit space-admin row excluded; identity-bound acceptance | `BE app/core/authorization/tre_roles.py:409-438`; `BE app/core/authorization/space_roles.py:234-260` |
-| **TRE org role (`AUDITOR`, `GUARDIAN`)** | Organisation manager or sysadmin | Organisation manager or sysadmin | Person-level self-ban; target must be a live tenant member; holder accepts before the grant is effective | `BE app/core/authorization/tre_roles.py:905-1000` |
-| **TRE space role (`DATA_OWNER`, `CUSTODIAN`, `PROJECT_OWNER`, `PROJECT_MANAGER`)** | Organisation manager or sysadmin | Organisation manager or sysadmin | Person-level self-ban; target must be live in the space; holder accepts before the grant is effective | `BE app/core/authorization/tre_roles.py:619-688,905-1000` |
-| **Project role by nomination** | `PROJECT_OWNER` nominates a manager; `ORG_OVERSIGHT` or `PROJECT_OWNER` may nominate an owner with an oversight basis | Organisation manager or sysadmin through TRE-role revoke | The nominee accepts; the nomination alone creates no authority | `BE app/core/project_lifecycle.py:1731-1807` |
-| **Governance duty (`DPO`, `LEGAL_REVIEWER`, `ORG_OVERSIGHT`)** | Organisation manager or sysadmin nominates | Organisation manager or sysadmin only; the holder cannot revoke an active assignment | Activation only by identity-bound acceptance of the named holder | `BE app/controller/org_controller.py:1009-1026`; `BE app/core/authorization/tre_roles.py:1320-1480` |
-| **Airlock checker** | `MEMBERSHIP_ADMIN`, organisation manager, explicit space-admin row or sysadmin | The same | Assigner may not assign their own person; assignment does not create eligibility or release authority | `BE app/core/airlock/checkers.py:300-330,551-581` |
-| **`RELEASE_AUTHORITY` capability** | Generic exact-space capability route; nominator must be a live human `DATA_OWNER` at the same space | Organisation manager or sysadmin; the holder may decline a pending grant; expiry | Holder accepts; self-grant refused; no organisation-scope grant is honoured | `BE app/controller/space_controller.py:2469-2520,2718-2753`; `BE app/core/airlock/access.py:165-235` |
-| **`CLOSEOUT_EXECUTOR` capability** | Generic exact-space capability route by an organisation manager or exact-space `MEMBERSHIP_ADMIN` | Organisation manager or sysadmin; the holder may decline a pending grant; expiry | Holder accepts; self-grant refused; executor cannot be the closeout decider or manage grants | `BE app/core/authorization/capabilities.py:41-58`; `BE app/controller/space_controller.py:2718-2753`; `BE app/core/closeout.py:460-482` |
-| **`MEMBERSHIP_ADMIN`, `WORKSPACE_LIFECYCLE`, `ROSTER_VIEW`, `RESOURCE_ADMIN`** | Space creation set, organisation-manager fan-out, migration or the organisation-manager predicate; not the generic space route | The same provenance or a direct retirement | No capability implies editor or data access | `BE app/core/authorization/capabilities.py:41-112` |
-| **`LEGAL_METADATA_READ`, `ORG_OVERSIGHT`** | Governance-assignment acceptance only | Governance revocation or expiry | Metadata or oversight only; never data access or audit read | `BE app/core/authorization/tre_roles.py:44-56,1320-1480` |
-| **Account manager** | No production writer route found; test helper only | Not implemented | Operational gap; do not present it as a user-facing grant flow | `BE app/core/authorization/account_manager.py:52-59`; `BE app/core/test_utils.py:121` |
-| **Platform sysadmin** | Operator flag; no tenant-facing grant route | Operator process outside the product routes | Not checker eligibility; receipts exclude it; break-glass still requires a second approver | `BE app/core/authorization/tre_roles.py:519-560` |
+Stale evidence never suspends a project: it refuses new starts on the class
+and leaves running work in place (§6.5). A budget stop never suspends a
+project either. It stops every write, application run and job run, and
+anything else that reads or writes the project's data, until the budget
+allows work again; it never deletes anything.
+
+A suspended project is **frozen**:
+
+- no protected action starts;
+- running sessions, runs and jobs are stopped;
+- live delivery links are revoked;
+- these clocks pause: the output request long-stop, the release window, the
+  re-issue window and the import request expiry. The link ceiling does not
+  pause; an output whose ceiling passed during the suspension needs a new
+  request after resume;
+- a **preservation hold** keeps logs, home folders and records: nothing is
+  cleaned up or deleted while the hold lasts, including the home-folder
+  cleanup that normally follows a revocation.
+
+Reviews already in progress may finish, but nothing is promoted or released.
+
+**Resuming.** A protective freeze lifts by itself after 24 hours unless the
+tenant declares an incident. Every other suspension ends only with a recorded
+decision by an independent project approver (§8), and only when the reason for
+it is cleared:
+
+| Suspended because | Before resume |
+| :--- | :--- |
+| Agreement expired or terminated | An effective agreement version is recorded. |
+| Access review failed | A new access review has passed. |
+| Incident declared | The incident is closed by whoever declared it, or by another `BREAK_GLASS_REVIEWER` or organisation manager. |
+| Resources stopped | The resource-pool mapping is restored. |
+| Emergency raise expired | The ordinary level decision is taken (it can be taken while suspended). |
+
+
+### 7.4 Close-out sequence
+
+Close-out runs in one order. Each step is recorded. The close-out record
+moves through `requested`, `approved`, `executing` and then `executed` or
+`failed`; those states run inside the project state `closing`.
+
+1. **Request.** A project writer requests close-out, from `active` or
+   `suspended`. A request is accepted even when the agreement has expired or
+   been terminated. A request is refused while any output request is pending, so every output request is submitted before close-out is requested. The project enters `closing`.
+2. **Dispositions.** The request records one disposition for each of the
+   eight close-out planes (`instance_files`, `tables`, `bulk_storage`,
+   `snapshots`, `backups`, `external_store`, `logs`, `staging`) and a key
+   disposition.
+3. **Signatures.** The custodian and the platform operator sign each
+   disposition row and the key disposition, attesting the plan. Signing comes
+   before approval, while both still hold their roles.
+4. **Approval.** An independent project approver approves or rejects. At
+   Enhanced, a second authorisation by another independent project approver
+   is also needed. The approval records the **wind-down condition**: the
+   output requests, if any, that may still be released during `closing`. A
+   wind-down release exists only when close-out was requested from `active`.
+   A rejection returns the project to the state it was in before the request.
+5. **Execution.** A human `CLOSEOUT_EXECUTOR`, who is not the decider,
+   revokes space roles, data-bearing grants and agent keys, stops sessions,
+   runs and jobs, and carries out each disposition. The executor's own grant is revoked last, at deletion. A shared-mode home folder is never cleaned up. A failed execution is
+   recorded, the project stays in `closing`, and execution is retried.
+6. **Verification.** One check is recorded for each plane and each step.
+   Organisation-scoped access that still reaches the space is listed for the
+   organisation manager to resolve.
+7. **Closed.** The project becomes `closed` when every check passes.
+8. **Deletion.** The executor deletes the closed space. The delete actor is
+   never the close-out decider.
+
+### 7.5 Dataset spaces
+
+A dataset space holds a curated data asset, not a working environment. It has
+its own record and gate, owned by its custodian, with three states:
+
+| Dataset-space state | Allowed |
+| :--- | :--- |
+| **`active`** | Import requests, version approval and publication, conditions changes, and close-out of the dataset space. |
+| **`suspended`** | Nothing new is imported or published; existing published versions stay mounted only where their conditions and data-use grants still hold. Conditions can still be changed or revoked. |
+| **`closed`** | Terminal; versions are retired and the close-out record lists any residual copies. |
+
+The controller representative and information asset owner duties attach to
+the dataset space. Its imports follow the import airlock. A dataset space has a
+named **data steward**, who submits import requests into it and is never the
+custodian who decides them. The custodian approves each version, and the
+version is then published in the dataset space: one immutable version that
+every project with access can mount.
+
+**New-dataset admission** is a project decision, not a dataset-space one. At
+Locked and above, before a dataset new to the project is first mounted in it,
+and before any data-use grant for it is issued there, the project's own
+`DATA_OWNER` admits it into the project. A project at Locked or above activates
+only when every dataset new to it has been admitted. At Enhanced the custodian
+and the admitting data owner are two different people. Later versions of an
+admitted dataset need no new admission unless the asset-owner conditions have
+changed since.
+
+Conditions exist before the first mount; "no conditions" is an explicit
+recorded choice. A change or revocation of conditions notifies the data owner,
+suspends dependent data-use grants until the controller representative agrees
+again, and freezes the project instances that mount the dataset until the
+custodian has reviewed them. Where the permitted data differs between people,
+they work in separate spaces: one space never mixes people who hold grants for
+different datasets.
+
+### 7.6 Level changes
+
+A level goes up with re-approval and never down in place (§4). A raise
+re-checks every **standing export arrangement** — any approval that lets
+content leave without a new decision: egress-ledger entries, model-provider
+entries and live delivery links. Each is re-approved under the new level or
+ends.
+
+| Object | Raise to Controlled | Raise to Locked | Raise to Enhanced |
+| :--- | :--- | :--- | :--- |
+| Running sessions | Stopped; restarted only through the sidecar | Stopped; no researcher sessions | Not carried over |
+| `BATCH_RESEARCHER` | — | Held by researchers who work through jobs only | Re-granted in the destination space |
+| Instance editor roles | Kept; data work also needs a data-use grant | Kept but no longer allow data work; researchers need `BATCH_RESEARCHER` | Re-granted in the destination space |
+| Data-use grants | Issued after re-attestation | Kept where re-attestation confirms their conditions | Re-issued in the destination space |
+| Egress-ledger entries and model providers | Open egress ends; destinations and providers must be approved into the ledger | All end; no outside egress | All end |
+| Agents and agent keys | Kept within the Controlled rules, with 12-hour keys | Stopped; keys revoked | Stopped; keys revoked |
+| Live delivery links | — | Revoked | Revoked |
+| Pending requests and lower-level approvals | — | Pending output requests return to `in_review` under two checkers; earlier checker approvals are reviewed again | Not carried over |
+| Existing project content (instance files, tables, home folders) | Emergency raise: frozen as "unattested", with no reads or mounts, until a custodian attests it through an in-place import or it is deleted. Ordinary raise: named in the re-attestation | As Controlled | Moves only by space-to-space transfer |
+| Placement | Same cluster class, if its evidence covers Controlled | Same cluster class with isolated storage, if its evidence covers Locked | Migration to a dedicated deployment |
+
+Raising to Enhanced is a governed migration: a new space is created on the
+dedicated deployment, approved material moves by space-to-space transfer, and
+the old space is closed out. In a **space-to-space transfer**, the release's
+recipient is the destination space's import quarantine, never a person's
+device.
+
+### 7.7 How many people a project needs
+
+The separation rules in §8 bind people, not roles: one person may hold several
+roles unless an invariant forbids it. A project needs people in three places:
+inside the project, on the dataset side, and in the organisation. The table
+gives the project-side minimum.
+
+| Level | Project-side minimum | Typical | Example with the minimum |
+| :--- | :--- | :--- | :--- |
+| Controlled | 3 | 6 | A: researcher and project manager. B: project owner and data owner. C: checker and custodian (or a custodian from the organisation's pool). |
+| Locked | 4 | 6 | As Controlled, plus D: second checker. A holds `BATCH_RESEARCHER`. |
+| Enhanced | 4 | 6 | As Locked, with D also custodian (never B, who admits datasets) and C as workspace administrator (never the project owner or manager). |
+
+Outside the project, every TRE project also needs:
+
+- **Dataset side:** a controller representative and an information asset
+  owner (one person may hold both, but never B), and a data steward for
+  imports (never the deciding custodian).
+- **Organisation:** an organisation manager who holds none of the project's
+  roles and appoints them (nobody appoints themselves), and a separate
+  `ORG_OVERSIGHT` holder (§8 invariant 27). At Enhanced, a
+  `BREAK_GLASS_REVIEWER` is also nominated. The organisation manager or the
+  `ORG_OVERSIGHT` holder acts as independent project approver.
+
+An organisation may pool checkers and custodians across its projects, so a
+small research group can draw them from a shared team.
+
+### 7.8 Small-team route
+
+A team too small for the rules above may use the **small-team route**, at
+Controlled and Locked only, never at Enhanced. It allows exactly these merges,
+each through a named flag:
+
+| Flag | What it allows |
+| :--- | :--- |
+| Manager as custodian | The organisation manager also acts as the project's custodian. |
+| Owner as researcher | A sole project owner who is also a researcher approves their own data-use grant. |
+| Requester-side checker assignment | A holder of `EDITOR` or `BATCH_RESEARCHER` in the space assigns the checkers. |
+
+No flag ever merges a requester with the checker of the same request, a
+close-out decider with the executor or delete actor, or any tenant role with a
+platform operator.
+
+The flags are set when the project is created and cannot be changed or removed
+afterwards. The project record, its verdict page, its decision receipts and
+its close-out record show which merges were used. The platform marks the
+project as a small-team project and never lifts the mark, even if the team
+later grows.
+
+## 8. Separation-of-duties invariants
+
+Each invariant holds at every level where it applies. Where Locked and
+Enhanced add to it, the last column says how.
+
+| # | Invariant | Rule | At Locked and Enhanced |
+| :--- | :--- | :--- | :--- |
+| 1 | A requester never decides their own request | The project proposer, submitter, level requester, close-out requester, import requester and export requester, and anyone they nominated (as invariant 23 defines it), are each refused as decider. An agent's sponsor counts as the requester when the agent requests. Airlock authors, submitters and sponsors never decide. A break-glass requester never approves. | Same. |
+| 2 | A checker is assigned, eligible and human | Active assignment for the request kind; a live human tenant member or eligible guest (§3); never `m2m`; the platform operator flag is not eligibility; self-assignment refused. Requester-side assignment is allowed only through the small-team route (§7.8). | Two distinct people, never two logins of one person. |
+| 3 | A checker is not the author, submitter, sponsor or run principal | Person-level separation on both effective and real identity; run owner and sponsor resolved from the run principal. | Same. |
+| 4 | A checker decision never releases | A decision is recorded on its own. Release is always a separate act. At Controlled, a checker may release only as a data-owner-backed `RELEASE_AUTHORITY` holder who is not also the source approver. | Neither checker releases. |
+| 5 | A requester never releases | Real and effective identity both checked. | Same. |
+| 6 | Release needs a current source approval bound to the request fingerprint | Exact-space `DATA_OWNER` only; a changed request needs a new approval. | Same; the owner or delegate is never a checker. |
+| 7 | Release authority is data-owner-backed | The approving owner releases, or an exact-space `RELEASE_AUTHORITY` nominated by a live human `DATA_OWNER`. No organisation-scope release authority. | A delegate releases only if not a checker. |
+| 8 | The deciding checker is never also the source approver | Enforced at person level, across impersonation. | Same. |
+| 9 | An import is decided by a human who did not request it | `CUSTODIAN`, real and effective, who is never the requester or the data steward who submitted it; never an agent, `m2m` or system. | Locked: before a dataset new to the project is first mounted there, the project's `DATA_OWNER` gives new-dataset admission. Enhanced: as Locked, and the custodian and the admitting data owner are two different people. |
+| 10 | Access, conditions and versions are three separate decisions | The controller representative agrees access, the information asset owner sets conditions and the custodian approves each version. The data owner takes none of the three. A version is never approved by its creator, its requester or a machine. A change or revocation of conditions suspends dependent data-use grants until the controller representative agrees again. | Same. |
+| 11 | A level requester never decides; an emergency approver is distinct | Requester refused at person level; the emergency creator is never the second approver; the second approver's identity must match the named approver; both acts run on the guarded platform operator route. The emergency raise goes from Open to Controlled or from Controlled to Locked, on the same cluster class, for a space with a project record that is not `draft`; never from Locked or Enhanced; it lasts 72 hours. | Same. |
+| 12 | The close-out decider is never the executor or the delete actor; execution is human | Requester ≠ decider; decider ≠ executor; decider ≠ delete actor; the executor deletes the closed space; the custodian and the platform operator sign each plane's disposition row and the key disposition before approval; agents, `m2m` and system refused. | Owner and data-owner dispositions added at Locked; a close-out legal disposition where policy requires one. Enhanced: approval needs a second authorisation by an independent project approver. |
+| 13 | Nobody grants themselves a role, grant or governance duty | Person-level check across second logins and impersonation; target is a live human tenant member or eligible guest (§3); holder acceptance required. | Enhanced: a grant that widens access needs a second authorisation. |
+| 14 | A checker assigner never assigns themselves | Person-level, across impersonation. Requester-side assignment exists only through the small-team route (§7.8). | Two distinct people. |
+| 15 | Platform operator access is granted on demand, second-approved and recorded | No standing privileged access. Break-glass inside the application, and the same rule for every infrastructure path (cluster, storage, database, log store, backups, table store; see 07 §7.4): ticket, second approver, expiry (a maximum window of one hour; 15 minutes at Enhanced), record, and tenant notice when the access reaches the tenant's data. | Enhanced: the `BREAK_GLASS_REVIEWER` approves before access (invariant 26); 15-minute maximum window and operations limited to the ticket; the Enhanced emergency exception (§6.5) is the only exception. |
+| 16 | A platform operator takes no tenant governance decision | The platform operator flag never grants a tenant governance role, grant or duty. The listed exceptions are the platform-scope grants (§5.1 item 2) and the creation of an organisation manager at onboarding or by manager recovery under the safeguards in §9 (§5.1 item 1). The closed list of acts inside a tenant is in §5.1: item 8 is a countersign on the operations plane, which never replaces a tenant approval, and item 9, the protective freeze, carries no decision power. When the real actor holds the flag, the kernel refuses every decide, approve, release, grant, checker-assignment and receipt-read action, including under break-glass impersonation. The one exception is Open, where a platform operator may decide software and image requests, because Open is ordinary Nuvolos (§5.1 item 6). | Same: the platform operator never decides a software request at a TRE level. |
+| 17 | Two independent checkers both approve an output | — | Both approve before release is possible. A disagreement returns or rejects. One approval releases nothing. |
+| 18 | Whole job input is approved by someone outside the job | — | One assigned `job_input` checker, who is not the requester, sponsor or runner, approves. A change of one byte or of the image invalidates the approval. Reruns and retries resume only under the same approved input and image digest. |
+| 19 | Technical administration is separate from project management | — | Enhanced: holders of `WORKSPACE_LIFECYCLE`, or resource-pool `MANAGER` over the project's pool, do not hold `PROJECT_OWNER` or `PROJECT_MANAGER` in that project. |
+| 20 | Legal and DPO duties do not approve platform actions | `DPO` and `LEGAL_REVIEWER` read metadata and record legal checkpoints; they never decide a project, import, export, level change or close-out. | Same. |
+| 21 | A Locked researcher never reads content before release; review access is not data access | — | `BATCH_RESEARCHER` sees run records, status lines, output sizes, exit state, the job's disclosure report, and output names, which are anonymised when the space's output-name anonymisation flag is on (the default at Locked and Enhanced). They promote outputs by name without reading them. Sizes, exit state and check outcomes, and output names when the flag is off, are listed residual channels (07 §7.5). Content reaches them only through release. Checkers hold review access to content under review. |
+| 22 | Software is approved by two people at TRE levels | At Controlled and above, a software or image request needs two decisions. The project manager or project owner confirms the research need, and the organisation's image manager approves the security risk. Neither decider is the requester, an agent decides nothing, and the platform operator may add a recommendation but never decides. | Locked and Enhanced: the approved image joins the approved, pinned list. |
+| 23 | Independent project approver | A live `PROJECT_OWNER`, an `ORG_OVERSIGHT` holder or an organisation manager. Whoever acts is never the proposer, requester or submitter, nor anyone the proposer, requester or submitter nominated. "Nominated" means a direct nomination or grant that is still live; an agent's sponsor counts as the requester when the agent requests. Project activation, level raises, resume decisions, close-out approvals and the Enhanced second authorisation use this role. | Enhanced: the second authorisation is given by another independent project approver. |
+| 24 | Three people stand behind every egress destination and model provider | The project's `DATA_OWNER` and `PROJECT_OWNER`, two different people, approve each egress-ledger entry and each model provider. Each also needs the information asset owner's conditions that permit it, or the controller representative's recorded authorisation, from a third person who is neither of them. There is no lighter class of destination. | Same; Locked and above have no egress. |
+| 25 | A failed statistical check passes only on a recorded exception | A failed threshold, dominance or differencing check on an output request sends it to `in_review`, flagged "statistical check failed: exception required". It passes only on the checker's recorded rationale plus the data owner's approval for that request. A check that did not run never passes, and malware, secret, integrity and file-type failures hold the request with no exception. An unselected staged file never blocks release; a coverage gap blocks. | Same. |
+| 26 | Break-glass at Enhanced is approved before access | The `BREAK_GLASS_REVIEWER` can end a live grant at every level. | Enhanced: break-glass and privileged access that reach tenant data need the `BREAK_GLASS_REVIEWER`'s approval before access, with the Enhanced emergency exception (§6.5) reviewed afterwards. Locked: the tenant may opt in to the same approval. |
+| 27 | Oversight is held apart from administration | In any organisation with a space at Controlled or above, `ORG_OVERSIGHT` is held apart from the organisation manager role. The holder of `ORG_OVERSIGHT` holds no organisation `MANAGER` role there, and the platform refuses a grant that would put both on one person. Approvals given under `ORG_OVERSIGHT`, including the ceiling of model providers and egress destinations (§6.3), come from that separate person; two organisation managers acting together cannot give them. | Same. |
+| 28 | Small-team merges are fixed and visible | A project's small-team flags (§7.8) are set at creation, never changed, and never allow a requester to check their own request, a close-out decider to execute or delete, or a tenant role to be held with a platform operator. The project keeps the small-team mark for life. | Never at Enhanced. |
+| 29 | Environments enter Controlled only as images | No package install and no interactive environment build over the network at Controlled. An environment is built and checked in Open and enters Controlled as an image through the software and image route (§6.4), with the image manager's security decision. | Same; approved, pinned images only. |
+
+Edge cases stated plainly:
+
+- The platform operator flag never makes someone checker-eligible. Assigning a platform operator
+  who is not a tenant member fails eligibility. A platform operator is never
+  invited as a guest.
+- At Controlled and above, an explicit space-admin row carries no authority.
+  Checker assignment, membership, lifecycle, deletion and custody work all
+  sit with named grants and TRE roles.
+- A custodian decides imports and approves dataset versions, but never
+  source-approves an export, agrees access or sets conditions.
+- A machine principal is refused even when it holds a grant. Close-out
+  execution and every airlock decision and release are human-only.
+
+## 9. Grant and revoke authority
+
+Every assignment is exact-scope, identity-bound and recorded. Revocation is
+recorded at the same scope and runs through the same governed path as the
+grant. TRE roles, grants and governance duties are pending until the holder
+accepts. An invitation is not a grant, and only the people who could grant an
+invitation's roles can revoke or resend it.
+
+| Assignment | Grant authority | Revoke authority | Limits |
+| :--- | :--- | :--- | :--- |
+| **Organisation role** | Organisation `MANAGER`; the platform operator sets the first manager at onboarding, or a new one by recovery (§9) | The same | No self-escalation. A TRE role never satisfies this route. |
+| **Space or instance role at Open** | Space admin, `MEMBERSHIP_ADMIN` or organisation manager | The same | The named person accepts the invitation. |
+| **Space or instance role at Controlled and above** | `MEMBERSHIP_ADMIN` or organisation manager, through invitation | The same, through the same governed path; revocation lists every derived role and grant for itemised decision | Identity-bound acceptance. Enhanced: a widening grant needs a second authorisation. |
+| **`AUDITOR`, `BREAK_GLASS_REVIEWER`** | Organisation manager | Organisation manager | No self-grant; live tenant member; holder accepts. |
+| **`DATA_OWNER`, `CUSTODIAN`, `PROJECT_OWNER`, `PROJECT_MANAGER`** | Organisation manager (for `PROJECT_OWNER` and `PROJECT_MANAGER`, the first holder; later holders by nomination below) | Organisation manager | No self-grant; live member of the space; holder accepts; an organisation manager holds `CUSTODIAN` only through the small-team route (§7.8). |
+| **Data steward** (`DATA_STEWARD`) | Organisation manager | Organisation manager | Dataset-space scope; holder accepts; never the custodian who decides the import it submitted (invariant 9). |
+| **`BATCH_RESEARCHER`** | `MEMBERSHIP_ADMIN` or organisation manager, through invitation | The same | Holder accepts; works only together with a data-use grant. |
+| **Project role by nomination** | `PROJECT_OWNER` nominates a manager; `PROJECT_OWNER` or `ORG_OVERSIGHT` nominates an owner, with an oversight basis | Organisation manager | The nominee accepts; the nomination alone creates no authority. |
+| **`DPO`, `LEGAL_REVIEWER`, `ORG_OVERSIGHT`, controller representative, information asset owner** | Organisation manager nominates | Organisation manager; the holder cannot revoke an active duty but may resign it (Resignation and recovery, below) | Active only after identity-bound acceptance. |
+| **Airlock checker** | `MEMBERSHIP_ADMIN` or organisation manager; a holder of `EDITOR` or `BATCH_RESEARCHER` in the space only through the small-team route (§7.8) | The same | Never self; assignment creates neither eligibility nor release authority. |
+| **`RELEASE_AUTHORITY`** | A live human `DATA_OWNER` of the same space nominates | Organisation manager or the nominating data owner; the holder may decline; expiry | Holder accepts; no self-grant; space scope only. |
+| **`CLOSEOUT_EXECUTOR`** | Organisation manager or exact-space `MEMBERSHIP_ADMIN` | Organisation manager; the holder may decline; expiry | Holder accepts; no self-grant; never the close-out decider; never a grant manager; the grant lasts until deletion and is the last revocation. |
+| **`MEMBERSHIP_ADMIN`, `WORKSPACE_LIFECYCLE`, `ROSTER_VIEW`** | Open: space creation set or automatic hand-out by role. Controlled and above: organisation manager grants by name; holder accepts | Organisation manager | No grant implies editor or data access. |
+| **Data-use grant** | Issued by the platform in an `active` project when the controller representative's agreement, the project owner's approval of the person and every condition are in place | Lapses automatically when any condition lapses, and is suspended until the controller representative agrees again when dataset conditions change; the project owner or organisation manager can revoke it | Per person, project and dataset; never from a role alone. |
+| **`LEGAL_METADATA_READ`, `ORG_OVERSIGHT`** | Acceptance of the governance duty | Revocation or expiry of the duty | Metadata or oversight only; never data or audit. |
+| **Resource-pool `MANAGER`** | Platform operator at pool creation, pool invitation by an existing manager, or account manager | The same | Pool scope only; no project data access. |
+| **Account manager** | Platform operator, through the platform grant route | Platform operator, through the same route | Account scope only. |
+| **Platform operator** | Platform operator process | Platform operator process | Takes no tenant governance decision; acts inside a tenant only through the closed list in §5.1, with notice to the tenant. Break-glass needs a second approver and is read and repair only. |
 
 Grant and revoke rules:
 
-- **Person-level self-grant ban.** The check compares the real actor and the
-  effective identity with the target person. A second login or an impersonated
-  session does not evade it. `BE app/core/authorization/tre_roles.py:760-930`.
-- **Target eligibility.** The target must be a live human tenant member for a
-  TRE role, capability or governance assignment. A machine target is refused.
-- **Holder acceptance.** New TRE role grants, capability grants, project
-  nominations and governance assignments are pending until the named holder
-  accepts. An unaccepted row never authorizes.
-  `BE app/core/authorization/tre_roles.py:905-1000,1320-1480`;
-  `BE app/core/authorization/capabilities.py:370-430`;
-  `BE app/core/project_lifecycle.py:1731-1807`.
-- **Expiry is enforced.** Grant start and end windows are recorded and
-  reflected in effective access; the deployment profile records
-  `grant_expiry=available`. `[01]` limits; `[02]` invite people.
-- **Revocation is not transitive by default.** Revoking an organisation role
-  does not remove space or instance roles that auto-assignment created
-  earlier. At Controlled, explicit role discovery is performed and itemized
-  decisions are required. `[02]` limits; `[04]` effective access.
-- **No capability is an editor and no role is data access.** A capability
-  grant must never be used as a substitute for an instance role or a dataset
-  decision. `BE app/core/authorization/capabilities.py:25-68`.
+- **Person-level self-grant ban.** The platform compares both the real actor
+  and the effective identity with the target. A second login or an
+  impersonated session does not get around it.
+- **Live human targets.** A TRE role, grant or governance duty always names a
+  live human tenant member, or a guest for the roles and duties §3 allows
+  guests to hold. A machine target is refused.
+- **Holder acceptance.** New TRE roles, grants, project nominations and
+  governance duties are pending until the named holder accepts. A pending
+  assignment never authorises, and lists of assignments show pending ones
+  separately. Pre-activation invitations stay pending until the project is
+  `active` (§7.2).
+- **Expiry.** Every assignment can carry a start and an end. It stops
+  authorising at the end, and an expiry sweep records it as expired.
+- **Explicit revocation.** Revoking an organisation role does not silently
+  remove roles that were derived from it. At Controlled and above, the
+  platform lists every derived role and grant and the administrator decides
+  each one. Revoking access also stops the person's running Controlled
+  sessions. Home-folder cleanup does not run under a preservation hold (§7.3), and a shared-mode home folder is never cleaned up.
+- **No grant is an editor and no role is data access.** Only the data-use
+  grant gives data access, and only together with a role that uses it. Review
+  access is bound to one request and is not a grant.
 
-## 9. Current gaps and the logically compliant end state
+**Resignation and recovery.** Any holder may resign a role, grant or duty. A grant ends at once. A role or duty that the level requires ends when a successor accepts or after 14 days, whichever is first, with notice at Controlled. At Locked and above, resignation of the last `AUDITOR` or `BREAK_GLASS_REVIEWER`, or of any reviewer at Enhanced, takes effect only when a successor accepts or `ORG_OVERSIGHT` approves it, and `ORG_OVERSIGHT` is notified; the 14-day rule does not apply to them. Removing such a holder follows the same rule: at Locked and above it needs `ORG_OVERSIGHT` co-approval, and at Controlled it needs notice only. Every such change is audited. While the seat is empty, the actions that need it are held (fail closed), and the project is not suspended. The last organisation manager's resignation takes effect only when a successor accepts. When an organisation has no live organisation manager, the deployment-agreement signatory requests a new one in writing. Two platform operators verify the request through a separate channel, against the signatory named in the deployment agreement, and create the manager as pending. The pending manager holds no authority during the 72-hour cooling-off period, and gains it only if no tenant contact contests the appointment before the window ends; a contest stops the recovery and opens an incident review. Every tenant contact (the reviewer, auditors and live duty holders) is notified at once. At Locked and above, the new manager's first appointments need `ORG_OVERSIGHT` co-approval. The act is recorded in the tenant's trail (§5.1, item 1). Projects keep running; actions that need an organisation manager wait.
 
-### 9.1 Current gaps
+## 10. Design principles
 
-These gaps are code and record gaps, not only documentation wording. Each
-states the current behaviour and the end state that would make the page's
-target claims true.
+These principles are the test that every role, route and screen is measured
+against.
 
-| Gap | Current behaviour | Compliant end state |
-| :--- | :--- | :--- |
-| **L2/L3 tiers absent** | `SpaceTier` has two values; the database CHECK, matrix `TIERS` and frontend stop at open/controlled. The ladder cannot be selected or stored. `BE app/model/space.py:120-135`; `BE migrations/versions/nv2026110202_space_tier.py:48-53`; `BE app/core/capability_matrix.py:37`; `FE src/utils/spaceTier.js:1-60`. | Add the chosen internal names with a deliberate migration, matrix rows, readiness gate and frontend labels. Keep L2/L3 unavailable until evidence exists. |
-| **Two-eyes checker absent** | One decision per request; no second-checker slot or requires-both state. `BE app/core/airlock/decide.py`. | L2/L3 requests carry two independent checker assignments; both must approve; one approval releases nothing; disagreement returns, rejects or waits; neither checker releases. |
-| **Contained reviewer session absent** | Controlled checker work uses an ordinary project session behind the sidecar. `[02]` L1 vs L2/L3. | Checker-only contained session at L2/L3: paste-in blocked, no download or export of unreleased material, logged. Still not screenshot-proof. |
-| **L2/L3 import airlock and new-dataset data-owner approval absent** | Import is an evidence-only custody decision over an existing live snapshot; `DATA_OWNER` or `CUSTODIAN` decides that current record, but there is no quarantine, checks, publication or mount. `[01]` import status; `[02]` as a data custodian. | L2 import airlock with data-owner approval for new datasets; L3 separate custodian and owner decisions; immutable versions; failed or missing required checks block approval. |
-| **Whole job-input approval absent** | `job_input` kind exists, but generic job-kind submit is default-disabled and no producer route is wired. `BE app/core/airlock/kinds.py:15-53`; `BE app/controller/airlock_controller.py:2259-2269`. | A gated JOB IN request at L2/L3; approver not requester, sponsor or runner; a one-byte or image change invalidates the approval. |
-| **Job submit bypasses the project-state gate** | `submit_job` enforces pause, matrix, tier, pool, placement and capability, but not `assert_protected_work_allowed`. A suspended or closed project can submit a job when jobs are enabled. `BE app/core/runs/job_service.py:85,686-706`. | Add the project-state gate at job submit, and at preflight if preflight is treated as authorization. No protected boundary should fail open. |
-| **Space-admin residual at Controlled** | The row is not editor and not membership/lifecycle authority, but it still reads project/roster, assigns checkers, deletes a closed space and creates custody imports. `BE app/core/authorization/space_roles.py:187-210`; `BE app/core/authorization/project_authority.py:169-188,277-303`; `BE app/core/custody/common.py:482-523`. | Either remove the row from those predicates at Controlled and test the clean retirement, or document the bounded residual explicitly and test it. Do not call it history-only. |
-| **Release is not project-state gated** | `release_request()` does not call `assert_protected_work_allowed`; a suspended or closed project is not denied by that gate. `BE app/core/airlock/decide.py:530-700`. | Decide the policy explicitly. If Closed means no release, add the gate; if wind-down release is allowed, document the exception and its conditions. |
-| **Open close-out is not tier-gated** | The request, decision and execution services do not check the tier; an Open space with an active project can use the same close-out record. `BE app/core/project_lifecycle.py:1981-2147`; `BE app/core/closeout.py:860-940`. | Add a tier gate if close-out is meant to be TRE-only, or document the Open behaviour and test it. |
-| **Non-sysadmin close-out executor cannot cancel open runs** | `stop_open_runs()` cancels only for a sysadmin; otherwise it returns failures, the workload check fails and the project stays `closing`. `BE app/core/closeout.py:341-366,860-940`. | Give the executor a governed run-stop path, or state that an operator/sysadmin must clear open runs before execution can complete. Do not claim the executor always stops runs. |
-| **Uninspectable policy has no frontend** | Backend default-deny and owner-only PATCH exist, but the frontend has no control to set it. `BE app/model/tre_project.py:204-210`; `BE app/controller/space_controller.py:2916-2935`. | Add an owner/data-owner control in the project panel, or state that the policy is deployment/API-only. |
-| **Controlled session start is attestation-gated** | `KASMVNC_POLICY_VERIFIED_SPIKES`, `KASMVNC_UNCOVERED_CHANNELS` and `SESSION_CHANNEL_CONTROLS_VERIFIED` all default empty; a controlled start requires all three policy spikes (`mount_precedence`, `cut_text_size`, `dlp_schema`), a covered or explicitly declared uncovered channel, and file-transfer/download/print attestations for the started channel. `BE app/core/spawner.py:2119-2128`; `BE app/core/spawners/kasmvnc_policy.py:78-80,150-187,461-560`; `BE flask_default_variables.yaml:93,105,113`. | State the deployment requirement. A user with correct editor rights is still refused without all three gates. This is a level capability gap, not a role gap. |
-| **Account-manager writer missing** | Only a test helper writes `AccountManagerRole`. `BE app/core/authorization/account_manager.py:52-59`; `BE app/core/test_utils.py:121`. | Add a governed platform grant route, or document account-manager assignment as operated outside the product. |
-| **Emergency approve has no route-level guard** | Create is sysadmin-only and requires an active project; the approve route has no sysadmin guard and only checks identity match to the named second approver. `BE app/controller/space_controller.py:4150-4174,4191-4215`; `BE app/core/tier_requests.py:413-419`. | Add the sysadmin/internal guard or an equivalent platform boundary and test it. |
-| **`ORG_OVERSIGHT` is not an audit reader** | Audit and governance viewers do not consult it. This is intentional, but easy to misread. `BE app/core/authorization/audit_viewer.py:62-91`; `BE app/core/authorization/governance_viewer.py:54-73`. | Document oversight as decision authority for project, tier, closeout and legal metadata; audit and evidence remain with `AUDITOR`, `GUARDIAN`, managers and sysadmin. Do not merge the two. |
-| **No organisation-scope release delegation** | `RELEASE_AUTHORITY` is exact-space and data-owner-backed only; an org-scope grant is not honoured. `BE app/core/airlock/access.py:200-235`. | Either narrow the user documentation so it never implies an org-scope release delegation, or implement an owner-backed org-scope delegation deliberately. |
-| **Jobs are shipped but not a release capability** | Routes, tables, `COMPUTE_JOB` type and frontend exist; `COMPUTE_JOBS_ENABLED` defaults false and gates submit and mint only. Reads, cancel, receipts, logs and pool inventory remain live. `BE app/controller/jobs_controller.py:164-290,366-384`; `BE app/controller/api/jobs_v1.py:80-208`; `BE app/core/runs/job_service.py:834-840`; `BE flask_default_variables.yaml:745`; `FE src/modules/jobs`. | Do not present batch mode as an offered level capability. Keep submit and mint deployment-switched; do not describe reads as gated. |
+- **One kernel, one catalogue.** Every route names one action. One catalogue
+  defines every role and grant as a set of actions, and the kernel decides
+  from it. What the catalogue says is what the platform enforces.
+- **Exact scope.** Every assignment sits at platform, organisation, space,
+  instance or resource-pool scope. Release authority exists only at space
+  scope. A space role never satisfies an organisation check, and a TRE role
+  never satisfies an organisation manager check.
+- **Data access is one grant.** Only the data-use grant opens data, per
+  person, project and dataset. Review access is recorded sight of content under
+  review, bound to one request; it is not data access. No administrative or
+  oversight role is data
+  access.
+- **Humans decide.** Agents, services and `m2m` principals never approve,
+  check, promote, sign, release, decide custody or execute close-out.
+- **Independence.** Requester, proposer and submitter ≠ approver for project,
+  import, export, level and close-out. Checker ≠ author, submitter, sponsor or run principal.
+  Assigner ≠ checker. Deciding checker ≠ source approver. Close-out decider ≠
+  executor ≠ delete actor. Access, conditions and versions are three different
+  people's decisions. At Locked and Enhanced, two distinct checkers both
+  approve and neither releases.
+- **One project gate.** Every protected action, including job submit and
+  release, consults the same level-aware state table. Above Open, a missing or
+  inactive project never fails open.
+- **A ladder of four levels.** Open is ordinary Nuvolos. Controlled is
+  governed interactive research. Locked is batch-only, with
+  `BATCH_RESEARCHER`, a contained reviewer session and two checkers. Enhanced
+  adds a dedicated deployment, tighter platform operator access, per-plane documented custody
+  and separation of technical administration from project management.
+- **Evidence over assertion.** Every decision produces a record and a receipt.
+  Four levels exist. A deployment offers a level only on cluster classes with signed-off evidence for
+  its controls.
 
-### 9.2 The logically compliant end state
+### Design boundaries
 
-The rules below are the test of whether the model is coherent. They do not
-assert that every rule is shipped.
+The model is built for governed research, and it is clear about what lies
+outside it:
 
-- **One authority model.** Legacy organisation and space roles, six scoped TRE
-  roles, eight exact-scope capabilities, checker assignments and governance
-  duties. No role implies another; no capability implies editor or data
-  access; no admin role is a checker or release authority.
-- **Scope exactness.** Every assignment is platform, organisation, space,
-  instance or resource pool. No organisation-scope release delegation; no
-  space-scope role satisfies an organisation role; no TRE role satisfies a
-  legacy manager or space-admin check.
-- **Human decisions.** Agents, services and m2m principals never approve,
-  check, promote, sign, release, decide custody or execute closeout.
-  Human-only closeout execution and airlock decision and release survive any
-  capability.
-- **Independence.** Requester ≠ approver for project, import, export, tier and
-  closeout; checker ≠ author, submitter, sponsor or run principal; assigner ≠
-  checker; decider ≠ source approver; closeout decider ≠ executor ≠ delete
-  actor; L2/L3 two distinct checkers both approve and neither releases.
-- **Project gate completeness.** Every protected action, including job submit
-  and any retained release path, consults the tier-aware state table.
-  Controlled never fail-opens on a missing project; the Open draft and the
-  no-project row are the tier-dependent legacy cases.
-- **Level ladder.** Open and Controlled are the only offered levels. L2/L3 are
-  target-state and every L2/L3 claim is labelled target. L2 is batch-only plus
-  a contained reviewer session plus two checkers; L3 adds dedicated placement,
-  tighter operator access, per-plane key custody and separation of technical
-  administration from project management.
-- **Deployment truth.** Job submit and mint are shipped code behind a
-  default-off switch, not a release capability; reads, cancel, receipts, logs
-  and pool inventory remain live. Controlled sessions require the three
-  KasmVNC policy spikes, channel coverage and per-started-channel attestation.
-  Legal review is
-  policy-switched and off by default. Uninspectable release is default-deny
-  and owner-only. Operator access is never blind.
-- **Evidence honesty.** Audit is tamper-evident, not tamper-proof; roster is
-  evidence, not proof of effective access; a recorded approval shows who
-  decided, not legal authority; no complete-erasure claim while a residual
-  copy or window remains.
-
-### 9.3 What this page does not claim
-
-- That Locked (L2) or Enhanced (L3) is available, selectable or stored.
-- That researcher batch mode is an offered release capability.
-- That import intake, quarantine, checks, dataset publication or read-only
-  mounts are shipped.
-- That two-checker dual control or contained reviewer sessions are shipped.
-- That key custody, retention or session channel coverage is uniform across
-  deployments.
-- That an organisation-scope release delegation exists.
-- That a checker decision, an administrative role or a platform title creates
-  release authority.
-- That job reads, cancel, receipts, logs or pool inventory are gated by
-  `COMPUTE_JOBS_ENABLED`.
-- That close-out is unavailable at Open; it is not tier-gated.
-- That audit export is enabled by default.
-- That delivery is universally identity-bound; external delivery is
-  email/OTP-bound.
-- That operator access is blind or that the audit trail is tamper-proof.
-
-## 10. Source anchors
-
-The page's evidence comes from the backend at pin `2cd1210` and the frontend
-at pin `28095ac`. The main anchors are:
-
-- **Tier and state:** `BE app/model/space.py:120-135`;
-  `BE migrations/versions/nv2026110202_space_tier.py:48-53`;
-  `BE app/core/capability_matrix.py:37`;
-  `BE app/core/tre/gates.py:68-115,160-215`;
-  `BE app/core/tre/project_policy.py:15-45`; `FE src/utils/spaceTier.js:1-60`.
-- **Roles and capabilities:** `BE app/model/tre_role.py:28-41,64-70`;
-  `BE app/core/authorization/tre_roles.py:44-56,409-560,905-1000,1130-1480`;
-  `BE app/core/authorization/capabilities.py:25-68,267-430`;
-  `BE app/core/authorization/space_roles.py:187-210,234-260`;
-  `BE app/core/authorization/project_authority.py:88-150,169-345,472-519`.
-- **Evidence reads:** `BE app/core/authorization/audit_viewer.py:62-91`;
-  `BE app/core/authorization/governance_viewer.py:54-73`;
-  `BE app/core/authorization/roster.py:110-170`.
-- **Project and close-out:** `BE app/core/project_lifecycle.py:1205-1215,1981-2147,2235-2286,2322-2377`;
-  `BE app/core/closeout.py:341-366,369-443,460-482,636-655,814-837,860-940`;
-  `BE app/core/org.py:769-780`;
-  `BE app/controller/space_controller.py:2846-3300,3891-3960,4150-4215`.
-- **Airlock:** `BE app/core/airlock/access.py:33-120,165-305`;
-  `BE app/core/airlock/decide.py:1-16,242-430,448-488,530-700`;
-  `BE app/core/airlock/checkers.py:165-330,551-581`;
-  `BE app/core/airlock/checks.py:1-10`;
-  `BE app/core/airlock/sod.py:58-138,181-216`;
-  `BE app/core/airlock/kinds.py:15-53`;
-  `BE app/controller/airlock_controller.py:2259-2269,2780-2840,3671-3735`.
-- **Audit export:** `BE flask_default_variables.yaml:593`;
-  `BE charts/nv-backend/values.yaml:247-264`;
-  `BE charts/nv-backend/templates/audit-export-cronjob.yaml:20`.
-- **Custody:** `BE app/core/custody/imports.py:993-1023`;
-  `BE app/core/custody/owner_approval.py:225-240,326-390`;
-  `BE app/core/custody/dataset_versions.py:510-530`;
-  `BE app/core/custody/common.py:482-523`.
-- **Jobs:** `BE app/controller/jobs_controller.py:49-56,96-123,164-290,366-384`;
-  `BE app/controller/api/jobs_v1.py:80-208`;
-  `BE app/core/runs/job_service.py:85,414-500,686-706,828-945,834-840`;
-  `BE app/model/job.py:17-288`; `BE app/model/resource_pool.py:34`;
-  `BE flask_default_variables.yaml:745`; `FE src/modules/jobs`.
-- **Sessions and attestation:** `BE app/core/spawners/kasmvnc_policy.py:42-55,78-80,150-187,461-560`;
-  `BE app/core/spawner.py:2119-2128`;
-  `BE flask_default_variables.yaml:93,105,113`.
-- **Uninspectable policy:** `BE app/model/tre_project.py:204-210`;
-  `BE migrations/versions/nv2026121152_project_uninspectable_release_policy.py:30`;
-  `BE app/core/airlock/checker_content.py:406-465`;
-  `BE app/controller/space_controller.py:2916-2935`.
-- **Guides:** `[01]` release availability, levels, who does what;
-  `[02]` permissions matrix, set up, checker, level change, close-out;
-  `[04]` governance gates, roles and separation of duties, evidence, operator
-  access; `[05]` agent, capability, checker, decision, effective access,
-  release authority, run principal, space administrator.
+- A person can still see what is on their screen. Session controls govern
+  channels; they do not stop a camera or retyping.
+- Files enter and leave through the airlocks. At Controlled, the channel
+  register in [07](07_infrastructure.md) §7.5 lists the other governed routes:
+  working-file upload, approved destinations and the model gateway.
+- Where a space allows paste into a session, pasted content enters without an
+  import check.
+- Content sent to an approved model provider or egress destination is outside
+  platform control once sent. The platform records what was sent and where.
+- Name resolution is closed by level: at Locked and Enhanced an internal-only resolver refuses and logs external lookups, and at Controlled the resolver answers only for egress-ledger destinations. Jobs reach only the platform APIs on the closed list in the deployment agreement (07 §7.5).
+- At Locked and above, the researcher sees platform-assigned output names while the output-name flag is on, and sees output sizes, exit state and check outcomes in every case; with the flag off, output names are residual too. These residual channels are listed in 07 §7.5.
+- Once output is delivered, the recipient holds a copy. The platform records
+  who received what and when; it does not reach into the recipient's systems.
+- A recorded approval shows who decided and on what basis. It does not prove
+  that the decision was lawful.
+- Platform operators run the infrastructure. They reach protected data only
+  through break-glass in the application or a privileged-access grant on
+  infrastructure. Both need a ticket, a second approver, an expiry, a record and
+  tenant notice. Break-glass is read and repair only. This access is recorded
+  and notified to the tenant; it is not technically impossible.
+- The audit trail is tamper-evident: daily verification detects any break in
+  the hash chain. Someone who can rewrite rows and recompute the chain defeats
+  this check. Audit records cannot be edited or deleted through the product; the
+  only deletion is the verified partition drop.
